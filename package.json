@@ -1,0 +1,22 @@
+{
+  "name": "soundcloudownloadr",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Privacy-first static web app: inspect SoundCloud track metadata, show artist-authorized download routes, inspect and tag local audio. No backend.",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check:dist": "node scripts/check-dist.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "typescript": "7.0.2",
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
+  }
+}

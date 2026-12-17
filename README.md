@@ -96,7 +96,7 @@ npm run test
 npm run build
 ```
 
-Phase 1 is implemented: static UI with URL normalization (`src/url/normalize.ts`), Vitest tests and a GitHub Pages workflow. Metadata, audio and tagging phases (2–6) are not yet implemented. No Pages URL is claimed until deployed.
+Phases 1–2 are implemented: static UI with URL normalization (`src/url/normalize.ts`), local page-source import and metadata JSON export (`src/source/import.ts`), Vitest tests and a GitHub Pages workflow. Rights classification, audio and tagging phases (3–6) are not yet implemented. No Pages URL is claimed until deployed.
 
 ## Engineering and contribution guidance
 

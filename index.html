@@ -22,7 +22,20 @@
       <button id="copy" type="button">Copy</button>
       <p id="removed"></p>
     </section>
-    <footer><small>Independent utility, not affiliated with SoundCloud. Metadata and audio features are not yet implemented.</small></footer>
+    <section>
+      <h2>Import page source (metadata only)</h2>
+      <p>Open the track page, view its source, copy it and paste it here. It is parsed locally as text and never executed. This shows metadata only and does not grant download permission.</p>
+      <label for="src">Page source</label>
+      <textarea id="src" rows="6" spellcheck="false"></textarea>
+      <button id="parse" type="button">Parse source</button>
+      <div id="track" hidden>
+        <dl id="fields"></dl>
+        <h3>Advertised streaming renditions (not downloads)</h3>
+        <ul id="streams"></ul>
+        <button id="export" type="button">Export metadata JSON</button>
+      </div>
+    </section>
+    <footer><small>Independent utility, not affiliated with SoundCloud. Audio features are not yet implemented.</small></footer>
   </main>
   <script type="module" src="/src/main.ts"></script>
 </body>

@@ -96,7 +96,7 @@ npm run test
 npm run build
 ```
 
-These commands are **not available yet**; there is no `package.json` in the documentation-only baseline. Build deployment will use a GitHub Actions workflow with an explicit Vite base path for `/SoundClouDownloadR/`. No Pages URL is claimed until deployed.
+Phase 1 is implemented: static UI with URL normalization (`src/url/normalize.ts`), Vitest tests and a GitHub Pages workflow. Metadata, audio and tagging phases (2–6) are not yet implemented. No Pages URL is claimed until deployed.
 
 ## Engineering and contribution guidance
 

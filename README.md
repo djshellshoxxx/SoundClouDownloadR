@@ -2,7 +2,7 @@
 
 **SoundClouDownloadR** is a planned privacy-first, static-web application for discovering artist-authorized SoundCloud downloads, inspecting track and artist information, comparing advertised audio formats, and preserving metadata and artwork in audio files processed locally.
 
-> **Project status: SPECIFICATION / NOT YET IMPLEMENTED.** This repository currently contains design documentation, not a functioning SoundCloud downloader. A URL alone does **not** guarantee that browser security rules or the SoundCloud API permit direct audio retrieval.
+> **Project status: v0.1 IMPLEMENTED, NOT RELEASE-QUALIFIED.** Phases 1-7 are built and covered by automated tests, and a Chromium smoke test passed against the production build. Safari, Firefox, Edge, iOS and Android are untested, so the release gates in [Testing](docs/TESTING.md) are **not** all met. This is **not** a stream ripper: it never saves audio from SoundCloud streams. A URL alone does **not** guarantee that browser security rules or the SoundCloud API permit direct audio retrieval.
 
 **Design goals:** GitHub Pages hosting · no application backend · no database · no tracking · browser-local processing · preserve source quality · mobile-accessible UI.
 
@@ -24,6 +24,26 @@
 - No claim that bitrate measures subjective sound quality; conversion to a lossless codec does not restore lost signal.
 - A browser cannot reliably fetch arbitrary SoundCloud pages or third-party audio unless the remote host allows cross-origin access. An imported HTML source file enables **metadata inspection only** and does not create download permission.
 - An authenticated SoundCloud API may require confidential server credentials. The application must not ship a secret in GitHub Pages. If no compliant browser-only integration exists, the automatic retrieval feature must remain unavailable, not simulated.
+
+## Implementation status
+
+| Capability | Status |
+| --- | --- |
+| URL normalization (tracking removed, private tokens kept, hostile input rejected) | Implemented, unit + fuzz tested |
+| Imported page-source parser (inert, allowlisted, bounded) and metadata JSON export | Implemented, tested with synthetic fixtures |
+| Automatic metadata fetch from SoundCloud | **Intentionally disabled.** No compliant browser-only route verified (spec §9) |
+| Stream vs download separation, quality grouping | Implemented |
+| Official / artist-provided download links (open on the provider site) | Implemented |
+| Download of audio bytes by the app | **Not implemented.** Only files you already have are processed |
+| Local inspection: MP3, FLAC, WAV, M4A | Implemented (synthetic fixtures; not yet compared against MediaInfo/ffprobe) |
+| Tag + cover-art writing: MP3 (ID3v2.4), FLAC | Implemented; audio bytes verified unchanged. WAV/M4A: JSON sidecar only |
+| Format conversion | Not offered |
+| CSP, Pages workflow, dist secret scan | Implemented (CSP via meta tag) |
+| Cross-browser matrix, screen-reader audit, live Pages deploy | **Not done** |
+
+### Where the page source fits (change request, 2026-12-17)
+
+The app never calls a SoundCloud API. Track data comes from the HTML page you import. From that page it takes public metadata and any download the **page itself advertises** (`downloadable: true` sends you to SoundCloud's own download; an uploader's purchase/free-download link is shown as an unverified external link). It does **not** pull audio out of the page's stream entries when a track is marked not downloadable, because that would bypass the uploader's download setting. See [Specification section 10](docs/SPECIFICATION.md).
 
 ## Planned workflow
 
@@ -85,18 +105,21 @@ https://soundcloud.com/wolfie_og/space-laces-cyber-step-x-paper-skies-new-and-lo
 
 For this example, a captured page source advertised HLS AAC-LC presets at 160 kbps and 96 kbps and an adaptive entry; it marked the track as **not downloadable**. These are streaming advertisements, not download offers. See the fixture and evidence boundary in [Specification](docs/SPECIFICATION.md).
 
-## Local development (planned)
+## Local development
 
-Once the app scaffold is implemented:
+Requires Node 22.12 or newer.
 
 ```sh
 npm ci
-npm run dev
-npm run test
-npm run build
+npm run dev          # local dev server
+npm test             # unit, security and fuzz tests (Vitest)
+npm run build        # typecheck + production build into dist/
+npm run check:dist   # release gate: no secrets, no inline code, CSP present
 ```
 
-These commands are **not available yet**; there is no `package.json` in the documentation-only baseline. Build deployment will use a GitHub Actions workflow with an explicit Vite base path for `/SoundClouDownloadR/`. No Pages URL is claimed until deployed.
+Production builds use the explicit base path `/SoundClouDownloadR/` (override with `VITE_BASE`). `.github/workflows/pages.yml` builds, checks and deploys to GitHub Pages from `main`. No Pages URL is claimed until a deploy has actually run.
+
+Source layout: `src/url` (normalizer), `src/source` (page parser), `src/model`, `src/rights`, `src/quality`, `src/export`, `src/adapters` (disabled metadata route), `src/audio` (inspection, tagging, worker), `src/ui`, `src/main.ts`.
 
 ## Engineering and contribution guidance
 

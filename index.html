@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="color-scheme" content="light dark" />
+    <!--CSP-->
+    <title>SoundClouDownloadR: inspect SoundCloud track info, locally</title>
+    <meta name="description" content="Privacy-first, static, browser-local utility to inspect SoundCloud track metadata, find artist-authorized downloads and tag audio files you already have." />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="site">
+      <h1>SoundClouDownloadR</h1>
+      <p>Inspect track info, find artist-authorized downloads, and tag audio you already have. Everything runs in this browser tab.</p>
+      <p class="small">Independent utility. Not affiliated with or endorsed by SoundCloud. No uploads, no tracking, no cookies.</p>
+    </header>
+
+    <noscript><p class="notice">This app needs JavaScript to run. It never sends your data anywhere.</p></noscript>
+
+    <main id="main">
+      <section aria-labelledby="h-url">
+        <h2 id="h-url">1. Track URL</h2>
+        <form id="url-form" novalidate>
+          <label for="url-input">SoundCloud track URL</label>
+          <input id="url-input" name="url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="2200" aria-describedby="url-help url-status" placeholder="https://soundcloud.com/artist/track" />
+          <p id="url-help" class="small">Tracking parameters (<code>si</code>, <code>utm_*</code>, <code>fbclid</code>, <code>gclid</code>) are removed. Private-access tokens are kept so the link still works.</p>
+          <div class="row">
+            <button type="submit" id="analyze">Analyze</button>
+            <button type="button" id="use-clean" disabled>Use clean URL</button>
+            <button type="button" id="copy-clean" disabled>Copy clean URL</button>
+          </div>
+        </form>
+        <p id="url-status" role="status" class="status status-ready">Ready. Paste a track URL.</p>
+        <p id="clean-wrap" hidden>Clean URL: <output id="clean-url" class="mono"></output></p>
+        <p id="private-note" class="notice" hidden>This URL carries a private-access token. It is kept in the clean URL so the link still works. Do not share it publicly.</p>
+      </section>
+
+      <section aria-labelledby="h-source">
+        <h2 id="h-source">2. Import the track page</h2>
+        <p id="adapter-note" class="notice"></p>
+        <ol>
+          <li>Open the track page: <span id="open-track" class="small">(enter a URL first)</span></li>
+          <li>Use your browser's <em>View page source</em> (or <em>Save page as</em>) and copy or save the HTML.</li>
+          <li>Paste it below or choose the saved file. It is read as plain text in this tab and never executed or uploaded.</li>
+        </ol>
+        <p class="notice">Do not share raw page source publicly. It can contain details about your own account. The app drops viewer, login, location and stream-access fields, and clears the box after reading.</p>
+        <form id="source-form" novalidate>
+          <label for="source-input">Page source (HTML)</label>
+          <textarea id="source-input" rows="6" spellcheck="false" autocomplete="off" aria-describedby="source-status"></textarea>
+          <label for="source-file">or choose a saved HTML file</label>
+          <input id="source-file" type="file" accept=".html,.htm,.txt,text/html,text/plain" />
+          <div class="row"><button type="submit" id="read-source">Read page source</button></div>
+        </form>
+        <p id="source-status" role="status" class="status status-ready">Waiting for page source.</p>
+      </section>
+
+      <section id="track-section" aria-labelledby="h-track" hidden>
+        <h2 id="h-track" tabindex="-1">3. Track overview</h2>
+        <div id="track-body"></div>
+        <div class="row"><button type="button" id="export-json">Export metadata JSON</button></div>
+        <p class="small">The export holds public fields only, with their source and status. No page source, tokens or stream endpoints.</p>
+      </section>
+
+      <section id="options-section" aria-labelledby="h-options" hidden>
+        <h2 id="h-options">4. Audio options</h2>
+        <div id="options-body"></div>
+      </section>
+
+      <section aria-labelledby="h-local">
+        <h2 id="h-local">5. Local audio (a file you already have)</h2>
+        <p>Choose an audio file the artist authorized for you to have. It is inspected and tagged here, in a worker, without uploading. Your original file is never changed: tagging saves a new copy.</p>
+        <div id="drop" class="drop">
+          <label for="audio-input">Choose or drop an audio file (MP3, FLAC, WAV, M4A; up to 200 MiB)</label>
+          <input id="audio-input" type="file" accept="audio/*,.mp3,.flac,.wav,.m4a,.mp4" />
+        </div>
+        <div class="row">
+          <button type="button" id="cancel" disabled>Cancel</button>
+          <progress id="progress" hidden aria-label="Processing"></progress>
+        </div>
+        <p id="audio-status" role="status" class="status status-ready">No file chosen.</p>
+        <div id="audio-report"></div>
+
+        <form id="tag-form" hidden>
+          <h3>Write tags into a copy</h3>
+          <fieldset>
+            <legend>Fields to write</legend>
+            <label class="check"><input type="checkbox" name="title" checked /> Title</label>
+            <label class="check"><input type="checkbox" name="artist" checked /> Artist (original artist if the page names one; otherwise the uploader, labeled)</label>
+            <label class="check"><input type="checkbox" name="urls" checked /> Track link and artist link</label>
+            <label class="check"><input type="checkbox" name="trackId" checked /> SoundCloud track ID</label>
+            <label class="check"><input type="checkbox" name="genre" /> Genre</label>
+            <label class="check"><input type="checkbox" name="description" /> Description</label>
+            <label class="check"><input type="checkbox" name="date" /> Publication date (not the recording date)</label>
+            <label class="check"><input type="checkbox" name="copyright" /> License text</label>
+          </fieldset>
+          <fieldset>
+            <legend>Cover art</legend>
+            <label for="art-input">Cover image file (JPEG or PNG, up to 5 MiB, up to 4096 px)</label>
+            <input id="art-input" type="file" accept="image/jpeg,image/png" />
+            <div class="row"><button type="button" id="fetch-art" hidden>Try fetching the page's artwork (contacts sndcdn.com)</button></div>
+            <p id="art-status" class="small" role="status"></p>
+          </fieldset>
+          <label class="check"><input type="checkbox" id="preserve" checked disabled /> Preserve original audio (no re-encoding). Conversion is not offered in this version.</label>
+          <div class="row"><button type="submit" id="write-tags">Write tags to a copy</button></div>
+        </form>
+        <div id="tag-result"></div>
+      </section>
+    </main>
+
+    <footer class="site">
+      <p>Private by design: no backend, no analytics, no cookies, no stored state. Files and page source stay in this tab. Closing it forgets everything.</p>
+      <p>Code: <a href="https://github.com/djshellshoxxx/SoundClouDownloadR" rel="noopener noreferrer">GitHub</a> (MIT). SoundCloud and all audio and artwork belong to their owners. A stream is not a download: this app only points you to downloads that artists offer.</p>
+    </footer>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,51 @@
+:root {
+  --bg: #ffffff; --fg: #1a1a1a; --muted: #555; --line: #c9c9c9; --accent: #0b57d0; --accent-fg: #ffffff;
+  --warn-bg: #fff4d6; --warn-fg: #4a3500; --ok: #0a6b2d; --bad: #a3001d; --card: #f6f6f6;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.5;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #121212; --fg: #ececec; --muted: #b5b5b5; --line: #444; --accent: #8ab4f8; --accent-fg: #0b1220; --warn-bg: #3a2f10; --warn-fg: #ffe9a8; --ok: #6fdc8c; --bad: #ff8a9b; --card: #1d1d1d; }
+}
+* { box-sizing: border-box; }
+body { margin: 0 auto; max-width: 52rem; padding: 1rem; background: var(--bg); color: var(--fg); }
+h1, h2, h3, h4 { line-height: 1.2; }
+h1 { margin-bottom: .25rem; }
+section { border-top: 1px solid var(--line); padding: .5rem 0 1rem; }
+label { display: block; font-weight: 600; margin: .75rem 0 .25rem; }
+label.check { font-weight: 400; display: flex; gap: .5rem; align-items: flex-start; min-height: 2.75rem; align-items: center; }
+input[type="text"], textarea { width: 100%; font: inherit; color: inherit; background: var(--bg); border: 2px solid var(--line); border-radius: .5rem; padding: .6rem; min-height: 2.75rem; }
+input[type="file"] { max-width: 100%; min-height: 2.75rem; }
+input[type="checkbox"] { width: 1.5rem; height: 1.5rem; flex: none; }
+textarea { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .85rem; }
+button { font: inherit; min-height: 2.75rem; min-width: 2.75rem; padding: .5rem 1rem; border-radius: .5rem; border: 2px solid var(--accent); background: var(--accent); color: var(--accent-fg); cursor: pointer; }
+button:disabled { opacity: .55; cursor: not-allowed; }
+button:not(:disabled):hover { filter: brightness(1.1); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .75rem 0; }
+.small { font-size: .875rem; color: var(--muted); }
+.mono, code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .85rem; overflow-wrap: anywhere; }
+pre { white-space: pre-wrap; background: var(--card); padding: .75rem; border-radius: .5rem; max-height: 14rem; overflow: auto; }
+.notice { background: var(--warn-bg); color: var(--warn-fg); padding: .6rem .8rem; border-radius: .5rem; }
+.status { padding: .4rem .6rem; border-left: .35rem solid var(--line); background: var(--card); }
+.status-ok { border-color: var(--ok); } .status-loading { border-color: var(--accent); }
+.status-invalid, .status-unsupported, .status-blocked, .status-error { border-color: var(--bad); }
+.status-private { border-color: #c77700; }
+.drop { border: 2px dashed var(--line); border-radius: .75rem; padding: .5rem 1rem 1rem; }
+.drop.over { border-color: var(--accent); background: var(--card); }
+fieldset { border: 1px solid var(--line); border-radius: .5rem; margin: .75rem 0; }
+table { border-collapse: collapse; width: 100%; margin: .5rem 0; }
+caption { text-align: left; font-weight: 600; padding: .25rem 0; }
+th, td { border: 1px solid var(--line); padding: .35rem .5rem; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+th { background: var(--card); }
+dl.fields { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; }
+dl.fields dt { font-weight: 600; } dl.fields dd { margin: 0; overflow-wrap: anywhere; }
+.badge { font-size: .75rem; border: 1px solid var(--line); border-radius: 1rem; padding: 0 .5rem; margin-left: .5rem; color: var(--muted); white-space: nowrap; }
+.host { color: var(--muted); font-size: .85em; }
+.art { max-width: 12rem; height: auto; border-radius: .5rem; display: block; margin: .5rem 0; }
+.skip { position: absolute; left: -999px; } .skip:focus { left: .5rem; top: .5rem; background: var(--bg); padding: .5rem; z-index: 1; }
+footer.site { border-top: 1px solid var(--line); margin-top: 1.5rem; padding-top: .5rem; font-size: .875rem; color: var(--muted); }
+a { color: var(--accent); }
+@media (max-width: 36rem) { dl.fields { grid-template-columns: 1fr; } dl.fields dd { margin-bottom: .5rem; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
+@media (forced-colors: active) { button, .status, .notice, .drop { border: 2px solid CanvasText; } button:disabled { opacity: 1; color: GrayText; border-color: GrayText; } }

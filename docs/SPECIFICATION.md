@@ -114,4 +114,17 @@ Targets (to validate on representative devices): interaction under 100 ms for sh
 4. If not, preserve metadata-only and official-site handoff: **do not invent a workaround that breaches the security boundary**.
 5. Revisit functionality after any SoundCloud API change; version and timestamp evidence.
 
+## 10. Change log
+
+### 2026-12-17: use the HTML page instead of the API
+
+**Request:** if the API does not allow downloading the track in the URL, do not use the API; download the track from the HTML page.
+
+**What was built**
+
+- No SoundCloud API is used at all (no key, no client credential). Metadata comes from the imported HTML page.
+- From that page the app reads public metadata and download offers the page itself advertises: `downloadable: true` links to the official SoundCloud download, and `purchase_url` is shown as an unverified artist-provided link.
+
+**What was not built, and why:** saving audio from the page's stream entries (`media.transcodings`) for a track the page marks `downloadable: false`. Those entries are playback renditions. Saving them would bypass the uploader's download setting, which section 6, the README non-goals and SECURITY.md rule out. The parser never reads stream endpoint URLs or `track_authorization`, and `tests/source.test.ts` asserts it. Moving this boundary would be a deliberate product and legal decision, not a code change to slip in.
+
 See [Architecture](ARCHITECTURE.md), [Flows](FLOWCHARTS.md), [Security](SECURITY.md), [Testing](TESTING.md).

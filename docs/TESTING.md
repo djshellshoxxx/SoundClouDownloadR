@@ -1,6 +1,23 @@
 # Verification and release qualification plan
 
-**Current evidence:** documentation only, tests not implemented or run. All listed cases are **planned acceptance criteria**.
+**Current evidence (2026-12-17):** automated tests run with `npm test` (Vitest, Node). One Chromium smoke run drove the production build under its CSP. Nothing else has been run. Cases below not marked as covered remain **planned acceptance criteria**.
+
+| ID | Status |
+| --- | --- |
+| T-URL-01..04 | Covered: `tests/url.test.ts` (incl. seeded fuzz) |
+| T-META-01..04 | Covered: `tests/source.test.ts` (synthetic fixtures only) |
+| T-DL-01, T-DL-02 | Covered at unit level: `tests/rights-quality.test.ts`, smoke run shows no download button |
+| T-DL-03 | Not run. Metadata route is disabled; artwork fetch fallback not tested against a live host |
+| T-DL-04 | Not implemented (the app does not fetch authorized audio) |
+| T-FILE-01 | Partly: synthetic MP3/FLAC/WAV/M4A; not compared with MediaInfo or ffprobe |
+| T-FILE-02 | Not run |
+| T-TAG-01, T-TAG-02 | Covered for MP3 and FLAC (`tests/tag.test.ts`); WAV and M4A are unsupported by design |
+| T-PRIV-01 | One Chromium run: zero non-local requests through import, inspect, tag and export |
+| T-UX-01 | Not run (no keyboard, screen-reader or mobile audit; one 375 px layout screenshot only) |
+| T-DEPLOY-01 | Smoke only: `vite preview` at `/SoundClouDownloadR/`. Not a real Pages deploy |
+| T-SEC-01 | Partly: parser/probe fuzz in unit tests. No independent audit |
+
+**Release decision: NO-GO.** Browser matrix, accessibility audit, MediaInfo comparison and a real Pages deploy are outstanding.
 
 ## Test matrix
 

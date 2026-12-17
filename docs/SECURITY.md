@@ -25,6 +25,15 @@ No app backend/relayer/database or third-party content-processing proxy; no priv
 
 Before release: define Content Security Policy, permissions policy, strict redirect handling, request minimization, safe filename rules, dependency SBOM/license review, cross-browser adversarial tests and privacy review. The imported SoundCloud page source may contain sensitive viewer fields; the UI should warn users **not to publicly share raw page source**.
 
+## Implemented controls (v0.1)
+
+- All imported text is rendered with `textContent`; links are https-only, credential-free and open with `noopener noreferrer` and the destination host shown.
+- CSP is set by a `<meta>` tag in production builds: `default-src 'none'`, scripts, styles and workers from `'self'`, images and fetches only to `*.sndcdn.com`, no forms. `frame-ancestors` cannot be set by a meta tag, so clickjacking is not mitigated on GitHub Pages.
+- Referrer is suppressed. No cookies, storage, service worker or telemetry.
+- Artwork is never requested until the user asks; there is no proxy.
+- `npm run check:dist` fails the build on secrets, stream endpoints, inline code or a missing CSP. CI also runs `npm audit --audit-level=high`.
+- Still open: dependency SBOM and license review, cross-browser adversarial tests, independent privacy review.
+
 ## Legal and rights posture
 
 This tool is for viewing metadata and accessing files made downloadable by artists/rightsholders or otherwise legitimately obtained by the user. Streaming authorization is not download authorization. Respect SoundCloud's contractual terms and creator rights; no DRM/paywall/login bypass. External downloads remain subject to host and copyright terms. SoundCloud is a trademark of its owner; project branding must not imply official affiliation.

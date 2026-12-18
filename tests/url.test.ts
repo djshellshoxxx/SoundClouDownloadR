@@ -132,3 +132,21 @@ describe('T-URL-04 fuzz: bounded, never throws', () => {
     expect(ok(v.url).url).toBe(v.url);
   });
 });
+
+describe('input without a scheme (ported from the earlier phase-1 implementation on main)', () => {
+  it('accepts a bare soundcloud host and normalizes it', () => {
+    expect(ok('WWW.SoundCloud.com/a/b').url).toBe('https://soundcloud.com/a/b');
+    expect(ok('  soundcloud.com/a/b?si=1').url).toBe('https://soundcloud.com/a/b');
+    expect(ok('view-source:m.soundcloud.com/a/b/s-Tok123').url).toBe('https://soundcloud.com/a/b/s-Tok123');
+  });
+  it('still rejects lookalikes and non-http schemes without a slash', () => {
+    expect(err('soundcloud.com.evil.com/a/b')).toBe('unsupported-host');
+    expect(err('evilsoundcloud.com/a/b')).toBe('unsupported-host');
+    expect(err('javascript:alert(1)')).toBe('unsupported-scheme');
+    expect(err('soundcloud.com:8443/a/b')).toBe('unsupported-scheme');
+  });
+  it('keeps rejecting garbage', () => {
+    expect(err('not a url')).toBe('invalid-url');
+    expect(err('https://soundcloud.com/a/%zz')).toBe('unsupported-path');
+  });
+});

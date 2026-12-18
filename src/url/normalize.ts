@@ -69,6 +69,8 @@ export function normalizeTrackUrl(input: string): Result<NormalizedTrackUrl, Url
   if (/^view-source:/i.test(text)) text = text.slice('view-source:'.length).trim();
   if (text === '') return fail('empty', 'Paste a SoundCloud track URL.');
   if (text.length > MAX_URL_LENGTH) return fail('too-long', `URL is longer than ${MAX_URL_LENGTH} characters.`);
+  // Pasted links often lack the scheme (soundcloud.com/a/b). Anything that already has a scheme is left alone.
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(text)) text = `https://${text}`;
   if (/\s/.test(text)) return fail('invalid-url', 'URL contains whitespace.');
 
   let u: URL;

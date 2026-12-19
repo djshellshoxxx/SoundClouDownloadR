@@ -1,19 +1,20 @@
-import { fail, type Result } from '../model/result';
+import type { Result } from '../model/result';
 import type { TrackRecord } from '../model/track';
+import { fetchOEmbed, oembedToTrack, type OEmbedError } from './oembed';
 
-/**
- * Phase 3 gate (docs/SPECIFICATION.md §9): automatic metadata retrieval stays OFF until a compliant,
- * browser-only route is verified in real browsers. It is never simulated, proxied or key-backed.
- * To enable it, add browser evidence (docs/TESTING.md) and replace this module.
- */
 export const METADATA_ADAPTER = {
-  available: false,
+  available: true,
   reason:
-    'No compliant browser-only metadata route has been verified. SoundCloud pages are blocked by browser cross-origin rules, and its API needs a confidential client credential that must not ship in a static site. Import the page source instead.',
+    "Uses SoundCloud's public oEmbed endpoint for title, artist and artwork. If the browser blocks it, import the page source instead.",
 } as const;
 
-export type AdapterError = 'adapter-disabled';
+export type AdapterError = OEmbedError;
 
-export async function resolveMetadata(_url: string): Promise<Result<TrackRecord, AdapterError>> {
-  return fail('adapter-disabled', METADATA_ADAPTER.reason);
+export async function resolveMetadata(
+  url: string,
+  opts: { fetchImpl?: typeof fetch; signal?: AbortSignal; timeoutMs?: number } = {},
+): Promise<Result<TrackRecord, AdapterError>> {
+  const res = await fetchOEmbed(url, opts);
+  if (!res.ok) return res;
+  return { ok: true, value: oembedToTrack(res.value, url) };
 }

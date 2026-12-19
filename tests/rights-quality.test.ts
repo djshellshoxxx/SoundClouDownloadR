@@ -75,12 +75,12 @@ describe('quality comparison', () => {
   });
 });
 
-describe('metadata adapter (phase 3)', () => {
-  it('is explicitly disabled, not simulated', async () => {
-    expect(METADATA_ADAPTER.available).toBe(false);
-    expect(METADATA_ADAPTER.reason).toMatch(/not verified|no compliant/i);
-    const r = await resolveMetadata('https://soundcloud.com/a/b');
+describe('metadata adapter', () => {
+  it('is enabled via oEmbed and rejects non-SoundCloud input', async () => {
+    expect(METADATA_ADAPTER.available).toBe(true);
+    expect(METADATA_ADAPTER.reason).toMatch(/oembed/i);
+    const r = await resolveMetadata('https://example.com/a/b');
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.error).toBe('adapter-disabled');
+    if (!r.ok) expect(r.error).toBe('invalid-url');
   });
 });

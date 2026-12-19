@@ -318,3 +318,39 @@ describe('transitionEligibility state machine', () => {
     expect(snap.state).toBe('saved');
   });
 });
+
+describe('fetchAuthorizedMedia allowRedirectHosts', () => {
+  const mk = (finalUrl: string) => {
+    const res = new Response(new Uint8Array([1, 2, 3]));
+    Object.defineProperty(res, 'url', { value: finalUrl });
+    Object.defineProperty(res, 'redirected', { value: true });
+    return res;
+  };
+  it('follows redirect to allowed host and uses redirect:follow', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => mk('https://uc123.dl.dropboxusercontent.com/f.mp3'));
+    const r = await fetchAuthorizedMedia('https://dl.dropboxusercontent.com/s/a/f.mp3', {
+      fetchImpl,
+      allowRedirectHosts: ['dropboxusercontent.com'],
+    });
+    expect(r.ok).toBe(true);
+    expect(fetchImpl.mock.calls[0]?.[1]?.redirect).toBe('follow');
+  });
+  it('blocks redirect to non-allowed, sndcdn, or soundcloud hosts', async () => {
+    for (const to of ['https://evil.example.net/f.mp3', 'https://cf-media.sndcdn.com/x', 'https://soundcloud.com/x', 'https://x.example.com:8443/f']) {
+      const r = await fetchAuthorizedMedia('https://dl.dropboxusercontent.com/s/a/f.mp3', {
+        fetchImpl: vi.fn(async () => mk(to)),
+        allowRedirectHosts: ['dl.dropboxusercontent.com'],
+      });
+      expect(r).toMatchObject({ ok: false, error: 'redirect-blocked' });
+    }
+  });
+  it('rejects sndcdn input host', async () => {
+    const r = await fetchAuthorizedMedia('https://cf-media.sndcdn.com/a.mp3', { fetchImpl: vi.fn() });
+    expect(r).toMatchObject({ ok: false, error: 'soundcloud-host-blocked' });
+  });
+  it('empty allowlist keeps redirect:error', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(new Uint8Array([1])));
+    await fetchAuthorizedMedia('https://cdn.example.com/a.mp3', { fetchImpl, allowRedirectHosts: [] });
+    expect(fetchImpl.mock.calls[0]?.[1]?.redirect).toBe('error');
+  });
+});

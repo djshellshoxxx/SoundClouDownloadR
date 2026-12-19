@@ -12,6 +12,7 @@ export * from '../quality/compare';
 export * from '../export/json';
 export * from '../adapters/metadata';
 export * from '../adapters/media-fetch';
+export * from '../adapters/link-resolve';
 export * from '../io/stream';
 export * from '../audio/bytes';
 export * from '../audio/probe';

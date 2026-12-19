@@ -71,12 +71,20 @@ describe('T-TAG-01/02 MP3 (ID3v2.4): tags round-trip, audio bytes untouched', ()
     expect(t?.text['TIT2']).toBe('New');
     expect(t?.text['TPE1']).toBe('Old Artist');
   });
-  it('replaces an ID3v2.3 tag and warns which frames were dropped', () => {
-    const v23 = cat([0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0, 24], [...new TextEncoder().encode('TIT2'), 0, 0, 0, 14, 0, 0, 0, ...new TextEncoder().encode('\u0000Old v23'.slice(1)), 0], new Uint8Array(0));
-    const src3 = buildMp3({ frames: 10, id3: cat(v23, new Uint8Array(24 - (v23.length - 10))) });
+  it('replaces managed ID3v2.3 frames and carries over unmanaged plain frames', () => {
+    const bpmBody = new Uint8Array([0, ...new TextEncoder().encode('140')]);
+    const tit2Body = new Uint8Array([0, ...new TextEncoder().encode('Old v23')]);
+    const tbpm = cat([...new TextEncoder().encode('TBPM'), 0, 0, 0, bpmBody.length, 0, 0], bpmBody);
+    const tit2 = cat([...new TextEncoder().encode('TIT2'), 0, 0, 0, tit2Body.length, 0, 0], tit2Body);
+    const total = tbpm.length + tit2.length;
+    const v23 = cat([0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0, total], tit2, tbpm);
+    const src3 = buildMp3({ frames: 10, id3: v23 });
     const o = write(src3, { title: 'New' });
-    expect(readId3v2(o.bytes)?.text['TIT2']).toBe('New');
-    expect(o.report.warnings.join(' ')).toMatch(/ID3v2\.3/);
+    const parsed = readId3v2(o.bytes);
+    expect(parsed?.version).toBe(4);
+    expect(parsed?.text['TIT2']).toBe('New');
+    expect(parsed?.text['TBPM']).toBe('140');
+    expect(o.report.warnings).toEqual([]);
   });
   it('writes no tags the caller did not supply', () => {
     const t = readId3v2(write(buildMp3({ frames: 10 }), { title: 'Only' }).bytes);
@@ -120,16 +128,21 @@ describe('T-TAG-01/02 FLAC (Vorbis comments + PICTURE): round-trip, audio untouc
   });
 });
 
-describe('unsupported containers and bad artwork', () => {
-  it('WAV and M4A are not tagged (sidecar JSON only)', () => {
-    for (const f of [buildWav(), buildM4a()]) {
-      const r = writeTags(f, meta);
-      expect(r.ok).toBe(false);
-      if (!r.ok) {
-        expect(r.error).toBe('unsupported-container');
-        expect(r.message).toMatch(/sidecar|JSON/i);
-      }
+describe('unsupported containers, M4A tagging, and bad artwork', () => {
+  it('WAV is not tagged (sidecar JSON only)', () => {
+    const r = writeTags(buildWav(), meta);
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.error).toBe('unsupported-container');
+      expect(r.message).toMatch(/sidecar|JSON/i);
     }
+  });
+  it('M4A supports lossless tagging with verified audio payload', () => {
+    const src = buildM4a();
+    const o = write(src, meta, PNG_1x1(16, 16));
+    expect(o.report.container).toBe('mp4');
+    expect(o.report.payloadVerified).toBe(true);
+    expect(o.report.pictureWritten).toBe(true);
   });
   it('rejects artwork that fails validation', () => {
     const r = writeTags(buildMp3({ frames: 5 }), meta, { bytes: GIF() });

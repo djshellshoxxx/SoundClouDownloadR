@@ -143,7 +143,7 @@ describe('input without a scheme (ported from the earlier phase-1 implementation
     expect(err('soundcloud.com.evil.com/a/b')).toBe('unsupported-host');
     expect(err('evilsoundcloud.com/a/b')).toBe('unsupported-host');
     expect(err('javascript:alert(1)')).toBe('unsupported-scheme');
-    expect(err('soundcloud.com:8443/a/b')).toBe('unsupported-scheme');
+    expect(err('soundcloud.com:8443/a/b')).toBe('unsupported-port');
   });
   it('keeps rejecting garbage', () => {
     expect(err('not a url')).toBe('invalid-url');

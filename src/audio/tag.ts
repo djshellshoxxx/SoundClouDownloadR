@@ -2,6 +2,9 @@ import { fail, ok, type Result } from '../model/result';
 import { ascii, concat, id3v2Length, rangesEqual, syncsafe, u32be, u32le, u8 } from './bytes';
 import { inspectImage, type ImageInfo } from './image';
 import { flacBlocks, inspectAudio, type AudioReport } from './probe';
+import { readMp4Tags, writeMp4Tags, type Mp4Tags } from './mp4-tag';
+
+export { readMp4Tags, type Mp4Tags };
 
 export interface TagMeta {
   title?: string;
@@ -22,7 +25,7 @@ export interface Artwork { bytes: Uint8Array }
 export type TagError = 'too-large' | 'unsupported' | 'corrupt' | 'unsupported-container' | 'bad-artwork' | 'validation-failed';
 
 export interface TagReport {
-  container: 'mp3' | 'flac';
+  container: 'mp3' | 'flac' | 'mp4';
   tagsWritten: string[];
   pictureWritten: boolean;
   /** Always true on success: the compressed audio bytes were compared before and after. */
@@ -38,7 +41,7 @@ const MAX_DESC = 20000;
 type Clean = Partial<Record<keyof TagMeta, string>>;
 
 function cleanMeta(m: TagMeta, warnings: string[]): Clean {
-  const out: Record<string, string> = {};
+  const out: Record<string, string> = Object.create(null);
   for (const [k, v] of Object.entries(m) as [keyof TagMeta, string | undefined][]) {
     if (typeof v !== 'string') continue;
     const keepNl = k === 'description';
@@ -63,16 +66,16 @@ function cleanMeta(m: TagMeta, warnings: string[]): Clean {
 }
 
 /**
- * Write tags and optional cover art into a NEW copy of an MP3 (ID3v2.4) or FLAC (Vorbis comments + PICTURE).
+ * Write tags and optional cover art into a NEW copy of an MP3 (ID3v2.4), FLAC (Vorbis comments + PICTURE), or non-fragmented MP4/M4A.
  * Compressed audio bytes are copied unchanged (no re-encoding) and verified by comparison afterwards.
- * Anything else (WAV, M4A) is refused so the caller can offer a JSON sidecar instead.
+ * Anything else (WAV, fragmented MP4) is refused so the caller can offer a JSON sidecar instead.
  */
 export function writeTags(bytes: Uint8Array, meta: TagMeta, artwork?: Artwork): Result<{ bytes: Uint8Array; report: TagReport }, TagError> {
   const before = inspectAudio(bytes);
   if (!before.ok) return fail(before.error, before.message);
   const src = before.value;
-  if (src.container !== 'mp3' && src.container !== 'flac') {
-    return fail('unsupported-container', `Tag writing is not supported for ${src.container === 'wav' ? 'WAV' : 'MP4/M4A'} in this version. Your file is unchanged. Export the metadata as a JSON sidecar instead.`);
+  if (src.container === 'wav') {
+    return fail('unsupported-container', 'Tag writing is not supported for WAV in this version. Your file is unchanged. Export the metadata as a JSON sidecar instead.');
   }
   let image: ImageInfo | null = null;
   if (artwork) {
@@ -82,8 +85,14 @@ export function writeTags(bytes: Uint8Array, meta: TagMeta, artwork?: Artwork): 
   }
   const warnings: string[] = [];
   const clean = cleanMeta(meta, warnings);
+  const artArg = artwork && image ? { bytes: artwork.bytes, info: image } : null;
   try {
-    const built = src.container === 'mp3' ? writeMp3(bytes, src, clean, artwork && image ? { bytes: artwork.bytes, info: image } : null, warnings) : writeFlac(bytes, clean, artwork && image ? { bytes: artwork.bytes, info: image } : null, warnings);
+    const built =
+      src.container === 'mp3'
+        ? writeMp3(bytes, src, clean, artArg, warnings)
+        : src.container === 'flac'
+          ? writeFlac(bytes, clean, artArg, warnings)
+          : writeMp4Tags(bytes, clean, artArg, warnings);
     const bad = verify(bytes, src, built, clean, !!artwork);
     if (bad) return fail('validation-failed', `Output failed verification: ${bad}. Nothing was saved.`);
     return ok({
@@ -91,6 +100,7 @@ export function writeTags(bytes: Uint8Array, meta: TagMeta, artwork?: Artwork): 
       report: { container: src.container, tagsWritten: Object.keys(clean), pictureWritten: !!artwork, payloadVerified: true, warnings, sizeBytes: built.length },
     });
   } catch (e) {
+    if (e instanceof Error && e.message.startsWith('Fragmented MP4')) return fail('unsupported-container', e.message);
     return fail('corrupt', e instanceof RangeError ? 'The file is truncated or damaged.' : 'Could not write tags.');
   }
 }
@@ -101,7 +111,16 @@ function verify(orig: Uint8Array, a: AudioReport, out: Uint8Array, clean: Clean,
   const b = r.value;
   if (b.container !== a.container || b.codec !== a.codec || b.sampleRateHz !== a.sampleRateHz || b.channels !== a.channels || b.bitDepth !== a.bitDepth) return 'stream properties changed';
   if ((a.durationSec === null) !== (b.durationSec === null) || (a.durationSec !== null && b.durationSec !== null && Math.abs(a.durationSec - b.durationSec) > 1e-6)) return 'duration changed';
-  if (!rangesEqual(orig, a.payload, out, b.payload)) return 'audio data differs';
+  if (a.payloadRanges) {
+    if (!b.payloadRanges || b.payloadRanges.length !== a.payloadRanges.length) return 'audio data ranges changed';
+    for (let i = 0; i < a.payloadRanges.length; i++) {
+      const ar = a.payloadRanges[i]!;
+      const br = b.payloadRanges[i]!;
+      if (!rangesEqual(orig, ar, out, br)) return 'audio data differs';
+    }
+  } else if (b.payloadRanges || !rangesEqual(orig, a.payload, out, b.payload)) {
+    return 'audio data differs';
+  }
   if (a.container === 'mp3') {
     const t = readId3v2(out);
     if (!t) return 'ID3 tag missing';
@@ -111,11 +130,33 @@ function verify(orig: Uint8Array, a: AudioReport, out: Uint8Array, clean: Clean,
     if (clean.trackUrl !== undefined && t.urls['WOAS'] !== clean.trackUrl) return 'trackUrl did not round-trip';
     if (clean.soundcloudTrackId !== undefined && t.txxx['SOUNDCLOUD_TRACK_ID'] !== clean.soundcloudTrackId) return 'track id did not round-trip';
     if (hasArt && !t.pictures.some((p) => p.type === 3)) return 'cover art missing';
-  } else {
+  } else if (a.container === 'flac') {
     const t = readFlacTags(out);
     if (!t) return 'Vorbis comments missing';
     for (const [k, key] of Object.entries(VORBIS_KEYS) as [keyof Clean, string][]) if (clean[k] !== undefined && t.comments[key] !== clean[k]) return `${k} did not round-trip`;
     if (hasArt && !t.pictures.some((p) => p.type === 3)) return 'cover art missing';
+  } else {
+    const t = readMp4Tags(out);
+    if (!t) return 'MP4 metadata missing';
+    const atomChecks: [keyof Clean, string][] = [
+      ['title', '\xa9nam'],
+      ['artist', '\xa9ART'],
+      ['albumArtist', 'aART'],
+      ['album', '\xa9alb'],
+      ['genre', '\xa9gen'],
+      ['date', '\xa9day'],
+      ['description', '\xa9cmt'],
+      ['copyright', 'cprt'],
+    ];
+    for (const [k, atom] of atomChecks) if (clean[k] !== undefined && t.atoms[atom] !== clean[k]) return `${k} did not round-trip`;
+    const freeformChecks: [keyof Clean, string][] = [
+      ['description', 'com.apple.iTunes:DESCRIPTION'],
+      ['soundcloudTrackId', 'com.apple.iTunes:SOUNDCLOUD_TRACK_ID'],
+      ['artistUrl', 'com.apple.iTunes:SOUNDCLOUD_ARTIST_URL'],
+      ['trackUrl', 'com.apple.iTunes:SOUNDCLOUD_TRACK_URL'],
+    ];
+    for (const [k, key] of freeformChecks) if (clean[k] !== undefined && t.freeform[key] !== clean[k]) return `${k} did not round-trip`;
+    if (hasArt && t.pictures.length < 1) return 'cover art missing';
   }
   return null;
 }
@@ -132,7 +173,7 @@ function id3Frame(id: string, body: Uint8Array): Uint8Array {
 }
 const textFrame = (id: string, text: string) => id3Frame(id, concat([Uint8Array.of(3), enc.encode(text)]));
 
-interface Id3Frame { id: string; raw: Uint8Array; body: Uint8Array }
+interface Id3Frame { id: string; raw: Uint8Array; body: Uint8Array; flag1: number; flag2: number; opaqueFlags: boolean }
 interface Id3Parsed { version: number; total: number; frames: Id3Frame[]; unparsed: boolean }
 
 function parseId3(b: Uint8Array): Id3Parsed | null {
@@ -154,7 +195,10 @@ function parseId3(b: Uint8Array): Id3Parsed | null {
     const size = version === 4 ? syncsafe(b, pos + 4) : u32be(b, pos + 4);
     const fend = pos + 10 + size;
     if (fend > end) break;
-    out.frames.push({ id, raw: b.slice(pos, fend), body: b.slice(pos + 10, fend) });
+    const flag1 = u8(b, pos + 8);
+    const flag2 = u8(b, pos + 9);
+    const opaqueFlags = (version === 4 && (flag2 & 0x4e) !== 0) || (version === 3 && (flag2 & 0xe0) !== 0);
+    out.frames.push({ id, raw: b.slice(pos, fend), body: b.slice(pos + 10, fend), flag1, flag2, opaqueFlags });
     pos = fend;
   }
   return out;
@@ -194,22 +238,36 @@ export function readId3v2(bytes: Uint8Array): Id3Tags | null {
   try {
     const p = parseId3(bytes);
     if (!p) return null;
-    const t: Id3Tags = { version: p.version, text: {}, txxx: {}, comment: null, urls: {}, pictures: [], frameIds: p.frames.map((f) => f.id) };
+    const t: Id3Tags = {
+      version: p.version,
+      text: Object.create(null) as Record<string, string>,
+      txxx: Object.create(null) as Record<string, string>,
+      comment: null,
+      urls: Object.create(null) as Record<string, string>,
+      pictures: [],
+      frameIds: p.frames.map((f) => f.id),
+    };
     for (const f of p.frames) {
-      const e = f.body[0] ?? 0;
+      if (f.opaqueFlags) continue;
+      let body = f.body;
+      if (p.version === 4 && (f.flag2 & 0x01) !== 0) {
+        if (body.length < 4) continue;
+        body = body.subarray(4);
+      }
+      const e = body[0] ?? 0;
       if (f.id === 'TXXX') {
-        const [d, n] = terminated(f.body, 1, e);
-        t.txxx[decodeText(e, d)] = decodeText(e, f.body.subarray(n));
+        const [d, n] = terminated(body, 1, e);
+        t.txxx[decodeText(e, d)] = decodeText(e, body.subarray(n));
       } else if (f.id === 'COMM') {
-        const [, n] = terminated(f.body, 4, e);
-        t.comment = decodeText(e, f.body.subarray(n));
+        const [, n] = terminated(body, 4, e);
+        t.comment = decodeText(e, body.subarray(n));
       } else if (f.id === 'APIC') {
-        const [m, n] = terminated(f.body, 1, 0);
-        const type = f.body[n] ?? 0;
-        const [, n2] = terminated(f.body, n + 1, e);
-        t.pictures.push({ mime: ascii(m, 0, m.length), type, length: f.body.length - n2 });
-      } else if (f.id.startsWith('T')) t.text[f.id] = decodeText(e, f.body.subarray(1));
-      else if (f.id.startsWith('W')) t.urls[f.id] = ascii(f.body, 0, f.body.length).replace(/\0+$/, '');
+        const [m, n] = terminated(body, 1, 0);
+        const type = body[n] ?? 0;
+        const [, n2] = terminated(body, n + 1, e);
+        t.pictures.push({ mime: ascii(m, 0, m.length), type, length: body.length - n2 });
+      } else if (f.id.startsWith('T')) t.text[f.id] = decodeText(e, body.subarray(1));
+      else if (f.id.startsWith('W')) t.urls[f.id] = ascii(body, 0, body.length).replace(/\0+$/, '');
     }
     return t;
   } catch {
@@ -237,18 +295,41 @@ function writeMp3(bytes: Uint8Array, src: AudioReport, clean: Clean, art: { byte
     frames.push(id3Frame('APIC', concat([Uint8Array.of(3), latin(art.info.mime), Uint8Array.of(0, 3, 0), art.bytes])));
   }
 
-  // Carry over frames this run does not manage, but only from a plain ID3v2.4 tag (frame layout is identical).
+  // Carry over unmanaged frames from ID3v2.4, and safe flag-free frames from ID3v2.3 (re-wrapped with syncsafe sizes).
   const old = parseId3(bytes);
   if (old) {
     if (old.version === 4 && !old.unparsed) {
       for (const f of old.frames) {
         if (managed.has(f.id)) continue;
-        if (f.id === 'APIC' && art && (f.body[(terminated(f.body, 1, 0)[1])] ?? 0) === 3) continue;
+        const body = (f.flag2 & 0x01) !== 0 && !f.opaqueFlags && f.body.length >= 4 ? f.body.subarray(4) : f.body;
+        if (f.id === 'APIC' && art && !f.opaqueFlags && (body[terminated(body, 1, 0)[1]] ?? 0) === 3) continue;
+        if (f.id === 'TXXX' && clean.soundcloudTrackId !== undefined && !f.opaqueFlags) {
+          const e = body[0] ?? 0;
+          if (decodeText(e, terminated(body, 1, e)[0]) === TXXX_TRACK_ID) continue;
+        }
+        frames.push(f.raw);
+      }
+    } else if (old.version === 3 && !old.unparsed) {
+      const dropped = new Set<string>();
+      for (const f of old.frames) {
+        if (managed.has(f.id)) continue;
+        if (clean.date !== undefined && (f.id === 'TYER' || f.id === 'TDAT' || f.id === 'TIME')) {
+          dropped.add(f.id);
+          continue;
+        }
+        if (f.flag1 !== 0 || f.flag2 !== 0 || !/^[A-Z0-9]{4}$/.test(f.id)) {
+          dropped.add(f.id);
+          continue;
+        }
+        if (f.id === 'APIC' && art && (f.body[terminated(f.body, 1, 0)[1]] ?? 0) === 3) continue;
         if (f.id === 'TXXX' && clean.soundcloudTrackId !== undefined) {
           const e = f.body[0] ?? 0;
           if (decodeText(e, terminated(f.body, 1, e)[0]) === TXXX_TRACK_ID) continue;
         }
-        frames.push(f.raw);
+        frames.push(id3Frame(f.id, f.body));
+      }
+      if (dropped.size > 0) {
+        warnings.push(`Some existing ID3v2.3 frames (${[...dropped].join(', ')}) were not carried over.`);
       }
     } else {
       const ids = old.unparsed ? '' : ` (${[...new Set(old.frames.map((f) => f.id))].join(', ')})`;
@@ -270,18 +351,21 @@ const VENDOR = 'SoundClouDownloadR';
 
 function parseVorbis(b: Uint8Array, start: number, end: number): { vendor: string; entries: string[] } {
   const dec = new TextDecoder('utf-8');
+  if (start + 4 > end) throw new RangeError('bad vorbis block');
   const vl = u32le(b, start);
   let p = start + 4;
-  if (p + vl > end) throw new RangeError('bad vorbis block');
+  if (vl > end - p) throw new RangeError('bad vorbis block');
   const vendor = dec.decode(b.subarray(p, p + vl));
   p += vl;
+  if (p + 4 > end) throw new RangeError('bad vorbis count');
   const n = u32le(b, p);
   p += 4;
   const entries: string[] = [];
   for (let i = 0; i < n && i < 100_000; i++) {
+    if (p + 4 > end) throw new RangeError('bad vorbis entry');
     const l = u32le(b, p);
     p += 4;
-    if (p + l > end) throw new RangeError('bad vorbis entry');
+    if (l > end - p) throw new RangeError('bad vorbis entry');
     entries.push(dec.decode(b.subarray(p, p + l)));
     p += l;
   }
@@ -295,20 +379,34 @@ export interface FlacTags {
   blockTypes: number[];
 }
 
-function parsePicture(b: Uint8Array, p: number): { mime: string; type: number; width: number; height: number; length: number } {
+function parsePicture(b: Uint8Array, p: number, end: number): { mime: string; type: number; width: number; height: number; length: number } {
+  if (p + 8 > end) throw new RangeError('bad picture block');
   const type = u32be(b, p);
   const ml = u32be(b, p + 4);
+  if (ml > end - (p + 8)) throw new RangeError('bad picture mime');
   const mime = ascii(b, p + 8, ml);
   let q = p + 8 + ml;
+  if (q + 4 > end) throw new RangeError('bad picture description');
   const dl = u32be(b, q);
+  if (dl > end - (q + 4)) throw new RangeError('bad picture description');
   q += 4 + dl;
-  return { mime, type, width: u32be(b, q), height: u32be(b, q + 4), length: u32be(b, q + 16) };
+  if (q + 20 > end) throw new RangeError('bad picture header');
+  const width = u32be(b, q);
+  const height = u32be(b, q + 4);
+  const picLen = u32be(b, q + 16);
+  if (picLen > end - (q + 20)) throw new RangeError('bad picture data');
+  return { mime, type, width, height, length: picLen };
 }
 
 export function readFlacTags(bytes: Uint8Array): FlacTags | null {
   try {
     const { blocks } = flacBlocks(bytes, id3v2Length(bytes));
-    const out: FlacTags = { vendor: '', comments: {}, pictures: [], blockTypes: blocks.map((x) => x.type) };
+    const out: FlacTags = {
+      vendor: '',
+      comments: Object.create(null) as Record<string, string>,
+      pictures: [],
+      blockTypes: blocks.map((x) => x.type),
+    };
     for (const blk of blocks) {
       if (blk.type === 4) {
         const v = parseVorbis(bytes, blk.dataStart, blk.dataStart + blk.length);
@@ -317,7 +415,7 @@ export function readFlacTags(bytes: Uint8Array): FlacTags | null {
           const i = e.indexOf('=');
           if (i > 0) { const k = e.slice(0, i).toUpperCase(); if (!(k in out.comments)) out.comments[k] = e.slice(i + 1); }
         }
-      } else if (blk.type === 6) out.pictures.push(parsePicture(bytes, blk.dataStart));
+      } else if (blk.type === 6) out.pictures.push(parsePicture(bytes, blk.dataStart, blk.dataStart + blk.length));
     }
     return out;
   } catch {

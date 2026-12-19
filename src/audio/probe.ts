@@ -24,11 +24,17 @@ export interface AudioReport {
   sizeBytes: number;
   /** Byte range of the compressed audio data. Tag writers must leave these bytes untouched. */
   payload: { start: number; end: number };
+  /** All non-empty mdat payload ranges when an MP4 contains multiple mdat boxes. */
+  payloadRanges?: { start: number; end: number }[];
   notes: string[];
 }
 
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  const d = await crypto.subtle.digest('SHA-256', bytes as BufferSource);
+  const input =
+    bytes.buffer instanceof ArrayBuffer && bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+      ? bytes.buffer
+      : bytes.slice().buffer;
+  const d = await crypto.subtle.digest('SHA-256', input);
   return [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, '0')).join('');
 }
 
@@ -111,13 +117,17 @@ function probeWav(bytes: Uint8Array): Result<AudioReport, ProbeError> {
       let tag = u16le(bytes, body);
       if (tag === 0xfffe && size >= 26) tag = u16le(bytes, body + 24);
       fmt = { tag, ch: u16le(bytes, body + 2), sr: u32le(bytes, body + 4), byteRate: u32le(bytes, body + 8), blockAlign: u16le(bytes, body + 12), bits: u16le(bytes, body + 14) };
+      if (data) break;
     } else if (id === 'data') {
       const end = Math.min(body + size, bytes.length);
-      if (body + size > bytes.length) notes.push('The data chunk is longer than the file: file may be truncated or streamed.');
+      if (size > bytes.length - body) notes.push('The data chunk is longer than the file: file may be truncated or streamed.');
       data = { start: body, end };
       if (fmt) break;
     }
-    pos = body + size + (size & 1);
+    if (size > bytes.length - body) break;
+    const next = body + size + (size & 1);
+    if (next <= pos || next > bytes.length) break;
+    pos = next;
   }
   if (!fmt) return fail('corrupt', 'WAV has no fmt chunk.');
   if (!data) return fail('corrupt', 'WAV has no data chunk.');
@@ -198,14 +208,15 @@ function findMp3Start(b: Uint8Array, from: number, end: number): number {
   const limit = Math.min(end, from + 262144);
   for (let i = from; i + 4 <= limit; i++) {
     if (u8(b, i) !== 0xff) continue;
-    let pos = i;
-    let n = 0;
-    while (n < 3) {
+    const firstH = mp3Header(b, i);
+    if (!firstH || i + firstH.frameLen > end) continue;
+    let pos = i + firstH.frameLen;
+    let n = 1;
+    while (n < 3 && pos !== end) {
       const h = mp3Header(b, pos);
-      if (!h || pos + h.frameLen > end) break;
+      if (!h || h.version !== firstH.version || h.layer !== firstH.layer || h.sampleRate !== firstH.sampleRate || pos + h.frameLen > end) break;
       pos += h.frameLen;
       n++;
-      if (pos === end) break;
     }
     if (n >= 3 || (n >= 1 && pos === end)) return i;
   }
@@ -220,6 +231,7 @@ function probeMp3(b: Uint8Array, from: number): AudioReport | null {
 
   const first = mp3Header(b, start);
   if (!first) return null;
+  const matchesFirst = (h: Mp3Header): boolean => h.version === first.version && h.layer === first.layer && h.sampleRate === first.sampleRate;
   // A Xing/Info/VBRI header lives inside the first frame and is not audio.
   const side = first.version === 3 ? (first.channels === 1 ? 17 : 32) : first.channels === 1 ? 9 : 17;
   const tagAt = start + 4 + side;
@@ -237,15 +249,16 @@ function probeMp3(b: Uint8Array, from: number): AudioReport | null {
   let lastEnd = start;
   for (let guard = 0; guard < 10_000_000 && pos + 4 <= end; guard++) {
     let h = mp3Header(b, pos);
-    if (!h) {
+    if (!h || !matchesFirst(h)) {
       let found = -1;
       for (let j = pos + 1; j < Math.min(end - 3, pos + 4096); j++) {
-        if (mp3Header(b, j)) { found = j; break; }
+        const cand = mp3Header(b, j);
+        if (cand && matchesFirst(cand)) { found = j; break; }
       }
       if (found < 0) break;
       pos = found;
       h = mp3Header(b, pos);
-      if (!h) break;
+      if (!h || !matchesFirst(h)) break;
     }
     if (pos + h.frameLen > end) break;
     const isInfo = xingKind !== null && pos === start;
@@ -314,11 +327,16 @@ const child = (b: Uint8Array, p: Box, type: string, from?: number): Box | undefi
 function probeMp4(bytes: Uint8Array): Result<AudioReport, ProbeError> {
   const top = children(bytes, { type: '', start: 0, header: 0, end: bytes.length, truncated: false });
   const moov = top.find((x) => x.type === 'moov');
-  const mdat = top.find((x) => x.type === 'mdat');
+  const mdats = top.filter((x) => x.type === 'mdat');
+  const nonEmptyMdats = mdats.filter((x) => x.end > x.start + x.header);
+  const primaryMdat = nonEmptyMdats[0];
   if (!moov) return fail('corrupt', 'MP4 has no moov box: file is incomplete or not a normal audio file.');
   if (moov.truncated) return fail('corrupt', 'MP4 moov box is truncated.');
 
-  for (const trak of children(bytes, moov).filter((x) => x.type === 'trak')) {
+  const moovChildren = children(bytes, moov);
+  const fragmented = top.some((x) => x.type === 'moof') || moovChildren.some((x) => x.type === 'mvex');
+
+  for (const trak of moovChildren.filter((x) => x.type === 'trak')) {
     const mdia = child(bytes, trak, 'mdia');
     const hdlr = mdia && child(bytes, mdia, 'hdlr');
     if (!mdia || !hdlr || ascii(bytes, hdlr.start + hdlr.header + 8, 4) !== 'soun') continue;
@@ -341,9 +359,16 @@ function probeMp4(bytes: Uint8Array): Result<AudioReport, ProbeError> {
     const sampleBits = u16be(bytes, e + 18);
     const srHi = u16be(bytes, e + 24);
     const kidsAt = e + 28 + (ver === 1 ? 16 : ver === 2 ? 36 : 0);
-    const sampleRate = srHi || timescale || null;
     const kids = { type: entry.type, start: entry.start, header: 0, end: entry.end, truncated: false } satisfies Box;
 
+    let v2FloatSr: number | null = null;
+    if (ver === 2 && entry.end >= e + 40) {
+      const f = new DataView(bytes.buffer, bytes.byteOffset + e + 32, 8).getFloat64(0, false);
+      if (Number.isFinite(f) && Number.isInteger(f) && f > 0 && f <= 1_000_000) v2FloatSr = f;
+    }
+
+    let alacSr: number | null = null;
+    let dflaSr: number | null = null;
     let codec = entry.type;
     let lossless = false;
     let bitDepth: number | null = sampleBits || null;
@@ -363,23 +388,43 @@ function probeMp4(bytes: Uint8Array): Result<AudioReport, ProbeError> {
       const al = child(bytes, kids, 'alac', kidsAt);
       if (al) {
         const p = al.start + al.header + 4;
-        bitDepth = u8(bytes, p + 5);
-        const avg = u32be(bytes, p + 16);
-        if (avg > 0) nominal = Math.round(avg / 1000);
+        if (al.end >= p + 24) {
+          bitDepth = u8(bytes, p + 5);
+          const avg = u32be(bytes, p + 16);
+          if (avg > 0) nominal = Math.round(avg / 1000);
+          const sr = u32be(bytes, p + 20);
+          if (sr > 0) alacSr = sr;
+        }
       }
     } else if (entry.type === 'fLaC') {
       codec = 'FLAC';
       lossless = true;
+      const dfla = child(bytes, kids, 'dfLa', kidsAt);
+      if (dfla && dfla.end >= dfla.start + dfla.header + 8) {
+        const mh = dfla.start + dfla.header + 4;
+        const blockType = u8(bytes, mh) & 0x7f;
+        const blockLen = (u8(bytes, mh + 1) << 16) | (u8(bytes, mh + 2) << 8) | u8(bytes, mh + 3);
+        const siStart = mh + 4;
+        if (blockType === 0 && blockLen === 34 && siStart + 34 <= dfla.end) {
+          const d = siStart + 10;
+          const sr = (u8(bytes, d) << 12) | (u8(bytes, d + 1) << 4) | (u8(bytes, d + 2) >> 4);
+          if (sr > 0) dflaSr = sr;
+        }
+      }
     } else if (entry.type === 'Opus') codec = 'Opus';
     else notes.push(`Codec ${entry.type} is not specifically recognized.`);
 
-    const payload = mdat ? { start: mdat.start + mdat.header, end: mdat.end } : { start: 0, end: bytes.length };
-    if (mdat?.truncated) notes.push('Media data is shorter than declared: file may be truncated.');
+    const sampleRate = alacSr || dflaSr || v2FloatSr || (timescale > 65535 && (srHi === 0 || srHi === (timescale & 0xffff)) ? timescale : srHi || timescale || null);
+    const payload = primaryMdat ? { start: primaryMdat.start + primaryMdat.header, end: primaryMdat.end } : { start: 0, end: bytes.length };
+    const payloadRanges = nonEmptyMdats.length > 1 ? nonEmptyMdats.map((x) => ({ start: x.start + x.header, end: x.end })) : undefined;
+    const totalPayloadBytes = nonEmptyMdats.length > 0 ? nonEmptyMdats.reduce((sum, x) => sum + (x.end - (x.start + x.header)), 0) : payload.end - payload.start;
+    if (mdats.some((x) => x.truncated)) notes.push('Media data is shorter than declared: file may be truncated.');
+    if (fragmented) notes.push('Fragmented MP4 stream detected: tag writing requires a non-fragmented MP4/M4A file.');
     return ok({
       container: 'mp4', codec, lossless, sampleRateHz: sampleRate, channels: channels || null, bitDepth, durationSec,
-      bitrate: { nominalKbps: nominal, averageKbps: avgKbps(payload.end - payload.start, durationSec), vbr: null },
-      sizeBytes: bytes.length, payload,
-      notes: [...notes, 'MP4/M4A tag writing is not supported in this version. Metadata can be exported as JSON.'],
+      bitrate: { nominalKbps: nominal, averageKbps: avgKbps(totalPayloadBytes, durationSec), vbr: null },
+      sizeBytes: bytes.length, payload, ...(payloadRanges ? { payloadRanges } : {}),
+      notes,
     });
   }
   return fail('unsupported', 'MP4 file has no audio track.');

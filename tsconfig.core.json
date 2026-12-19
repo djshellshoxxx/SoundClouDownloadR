@@ -1,0 +1,27 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2024"],
+    "types": ["node"]
+  },
+  "include": [
+    "src/core",
+    "src/model",
+    "src/url",
+    "src/source",
+    "src/rights",
+    "src/quality",
+    "src/export",
+    "src/adapters",
+    "src/io",
+    "src/audio/bytes.ts",
+    "src/audio/probe.ts",
+    "src/audio/tag.ts",
+    "src/audio/mp4-tag.ts",
+    "src/audio/diagnostics.ts",
+    "src/audio/image.ts",
+    "src/audio/filename.ts",
+    "src/audio/meta.ts",
+    "src/cli"
+  ]
+}

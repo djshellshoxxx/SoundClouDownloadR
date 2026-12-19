@@ -41,6 +41,16 @@ th { background: var(--card); }
 dl.fields { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; }
 dl.fields dt { font-weight: 600; } dl.fields dd { margin: 0; overflow-wrap: anywhere; }
 .badge { font-size: .75rem; border: 1px solid var(--line); border-radius: 1rem; padding: 0 .5rem; margin-left: .5rem; color: var(--muted); white-space: nowrap; }
+.badge-warn { background: var(--warn-bg); color: var(--warn-fg); border-color: var(--warn-fg); }
+.btn-secondary { background: var(--bg); color: var(--accent); border: 2px solid var(--accent); min-height: 2.75rem; }
+.btn-secondary:not(:disabled):hover { background: var(--card); filter: none; }
+.state-row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .5rem 0 .75rem; padding: .5rem .65rem; background: var(--card); border: 1px solid var(--line); border-radius: .5rem; }
+.eligibility-badge { display: inline-block; font-size: .85rem; font-weight: 600; border-radius: 1rem; padding: .15rem .65rem; border: 1px solid var(--line); background: var(--bg); color: var(--fg); white-space: nowrap; }
+.eligibility-ok, .eligibility-ready-to-save, .eligibility-saved, .eligibility-browser-accessible { border-color: var(--ok); color: var(--ok); }
+.eligibility-link-offered, .eligibility-local-file-ready { border-color: var(--accent); color: var(--accent); }
+.eligibility-requires-official-site { border-color: var(--warn-fg); background: var(--warn-bg); color: var(--warn-fg); }
+.eligibility-blocked { border-color: var(--bad); color: var(--bad); }
+.diagnostics-table td { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .85rem; }
 .host { color: var(--muted); font-size: .85em; }
 .art { max-width: 12rem; height: auto; border-radius: .5rem; display: block; margin: .5rem 0; }
 .skip { position: absolute; left: -999px; } .skip:focus { left: .5rem; top: .5rem; background: var(--bg); padding: .5rem; z-index: 1; }
@@ -48,4 +58,4 @@ footer.site { border-top: 1px solid var(--line); margin-top: 1.5rem; padding-top
 a { color: var(--accent); }
 @media (max-width: 36rem) { dl.fields { grid-template-columns: 1fr; } dl.fields dd { margin-bottom: .5rem; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
-@media (forced-colors: active) { button, .status, .notice, .drop { border: 2px solid CanvasText; } button:disabled { opacity: 1; color: GrayText; border-color: GrayText; } }
+@media (forced-colors: active) { button, .btn-secondary, .status, .notice, .drop, .state-row, .eligibility-badge, .badge-warn { border: 2px solid CanvasText; } button:disabled { opacity: 1; color: GrayText; border-color: GrayText; } }

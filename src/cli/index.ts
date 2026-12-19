@@ -1,0 +1,355 @@
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import type * as CoreModule from '../core/index';
+
+// Resolve extensionless relative TypeScript imports so `node src/cli/index.ts` works
+// directly on Node 22.12+ native type stripping without modifying bundler-style imports.
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (
+      (specifier.startsWith('./') || specifier.startsWith('../')) &&
+      !/\.(?:[cm]?ts|[cm]?js|json)$/i.test(specifier) &&
+      context.parentURL?.startsWith('file:')
+    ) {
+      const parentDir = dirname(fileURLToPath(context.parentURL));
+      const base = resolve(parentDir, specifier);
+      const asTs = `${base}.ts`;
+      if (existsSync(asTs)) {
+        return nextResolve(pathToFileURL(asTs).href, context);
+      }
+      const asIndexTs = resolve(base, 'index.ts');
+      if (existsSync(asIndexTs)) {
+        return nextResolve(pathToFileURL(asIndexTs).href, context);
+      }
+    }
+    return nextResolve(specifier, context);
+  },
+});
+
+const core = (await import('../core/index')) as typeof CoreModule;
+
+const USAGE = `SoundClouDownloadR CLI (portable zero-DOM core)
+
+Usage:
+  node src/cli/index.ts normalize <url>
+  node src/cli/index.ts parse <html-path> [--url <url>]
+  node src/cli/index.ts inspect <audio-path>
+  node src/cli/index.ts tag <audio-path> --out <out-path> [options]
+
+Tag options:
+  --out <path>          Output file path (required; must differ from input path)
+  --html <path>         Seed metadata from a saved SoundCloud track HTML file
+  --title <text>        Track title
+  --artist <text>       Artist name
+  --album-artist <text> Album artist name
+  --album <text>        Album name
+  --genre <text>        Genre
+  --date <text>         Date (e.g. 2024-05-06)
+  --description <text>  Description / comment
+  --copyright <text>    Copyright / license
+  --track-id <id>       SoundCloud track ID
+  --track-url <url>     Canonical HTTPS track URL
+  --artist-url <url>    HTTPS artist profile URL
+  --cover <img-path>    JPEG or PNG cover artwork path
+
+General options:
+  -h, --help            Show this help message
+`;
+
+interface ParsedArgs {
+  positionals: string[];
+  flags: Map<string, string>;
+  help: boolean;
+}
+
+function parseArgs(argv: readonly string[], valueFlags: ReadonlySet<string>): { ok: true; value: ParsedArgs } | { ok: false; message: string } {
+  const positionals: string[] = [];
+  const flags = new Map<string, string>();
+  let help = false;
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === '-h' || arg === '--help') {
+      help = true;
+      continue;
+    }
+    if (arg === '--') {
+      positionals.push(...argv.slice(i + 1));
+      break;
+    }
+    if (arg.startsWith('--')) {
+      const eq = arg.indexOf('=');
+      const name = eq >= 0 ? arg.slice(0, eq) : arg;
+      if (!valueFlags.has(name)) {
+        return { ok: false, message: `Unknown option: ${name}` };
+      }
+      let val: string | undefined;
+      if (eq >= 0) {
+        val = arg.slice(eq + 1);
+      } else {
+        i++;
+        val = argv[i];
+      }
+      if (val === undefined) {
+        return { ok: false, message: `Missing value for option: ${name}` };
+      }
+      flags.set(name, val);
+      continue;
+    }
+    if (arg.startsWith('-')) {
+      return { ok: false, message: `Unknown option: ${arg}` };
+    }
+    positionals.push(arg);
+  }
+  return { ok: true, value: { positionals, flags, help } };
+}
+
+function readBytes(filePath: string): Uint8Array {
+  const buf = readFileSync(filePath);
+  return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+}
+
+function sameResolvedPath(a: string, b: string): boolean {
+  const ra = resolve(a);
+  const rb = resolve(b);
+  if (ra === rb) return true;
+  if (existsSync(ra) && existsSync(rb)) {
+    try {
+      return realpathSync(ra) === realpathSync(rb);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function failCli(message: string, code = 1): never {
+  process.stderr.write(`Error: ${message}\n`);
+  process.exit(code);
+}
+
+async function cmdNormalize(args: readonly string[]): Promise<number> {
+  const parsed = parseArgs(args, new Set());
+  if (!parsed.ok) failCli(parsed.message);
+  if (parsed.value.help) {
+    process.stdout.write(USAGE);
+    return 0;
+  }
+  if (parsed.value.positionals.length !== 1) {
+    failCli('normalize requires exactly one <url> argument.');
+  }
+  const url = parsed.value.positionals[0]!;
+  const res = core.normalizeTrackUrl(url);
+  if (!res.ok) failCli(`${res.error}: ${res.message}`);
+  process.stdout.write(`${JSON.stringify(res.value, null, 2)}\n`);
+  return 0;
+}
+
+async function cmdParse(args: readonly string[]): Promise<number> {
+  const parsed = parseArgs(args, new Set(['--url']));
+  if (!parsed.ok) failCli(parsed.message);
+  if (parsed.value.help) {
+    process.stdout.write(USAGE);
+    return 0;
+  }
+  if (parsed.value.positionals.length !== 1) {
+    failCli('parse requires exactly one <html-path> argument.');
+  }
+  const htmlPath = parsed.value.positionals[0]!;
+  let html: string;
+  try {
+    html = readFileSync(htmlPath, 'utf8');
+  } catch (err) {
+    failCli(`Could not read HTML file "${htmlPath}": ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const userUrl = parsed.value.flags.get('--url');
+  const res = core.parseImportedSource(html, userUrl !== undefined ? { userUrl } : {});
+  if (!res.ok) failCli(`${res.error}: ${res.message}`);
+  for (const w of res.value.warnings) {
+    process.stderr.write(`Warning: ${w}\n`);
+  }
+  process.stdout.write(`${core.exportMetadata(res.value.record)}\n`);
+  return 0;
+}
+
+async function cmdInspect(args: readonly string[]): Promise<number> {
+  const parsed = parseArgs(args, new Set());
+  if (!parsed.ok) failCli(parsed.message);
+  if (parsed.value.help) {
+    process.stdout.write(USAGE);
+    return 0;
+  }
+  if (parsed.value.positionals.length !== 1) {
+    failCli('inspect requires exactly one <audio-path> argument.');
+  }
+  const audioPath = parsed.value.positionals[0]!;
+  let bytes: Uint8Array;
+  try {
+    bytes = readBytes(audioPath);
+  } catch (err) {
+    failCli(`Could not read audio file "${audioPath}": ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const probe = core.inspectAudio(bytes);
+  if (!probe.ok) failCli(`${probe.error}: ${probe.message}`);
+  const sha256 = await core.sha256Hex(bytes);
+  const report = probe.value;
+  const tags =
+    report.container === 'mp3'
+      ? core.readId3v2(bytes)
+      : report.container === 'flac'
+        ? core.readFlacTags(bytes)
+        : report.container === 'mp4'
+          ? core.readMp4Tags(bytes)
+          : null;
+  const diagnosticsResult = report.container === 'wav' ? core.analyzeWavBytes(bytes) : null;
+  const output = {
+    ...report,
+    sha256,
+    tags,
+    ...(diagnosticsResult !== null
+      ? { diagnostics: diagnosticsResult.ok ? diagnosticsResult.value : { error: diagnosticsResult.error, message: diagnosticsResult.message } }
+      : {}),
+  };
+  process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
+  return 0;
+}
+
+const TAG_FLAGS = new Set([
+  '--out',
+  '--html',
+  '--title',
+  '--artist',
+  '--album-artist',
+  '--album',
+  '--genre',
+  '--date',
+  '--description',
+  '--copyright',
+  '--track-id',
+  '--track-url',
+  '--artist-url',
+  '--cover',
+]);
+
+async function cmdTag(args: readonly string[]): Promise<number> {
+  const parsed = parseArgs(args, TAG_FLAGS);
+  if (!parsed.ok) failCli(parsed.message);
+  if (parsed.value.help) {
+    process.stdout.write(USAGE);
+    return 0;
+  }
+  if (parsed.value.positionals.length !== 1) {
+    failCli('tag requires exactly one <audio-path> argument.');
+  }
+  const audioPath = parsed.value.positionals[0]!;
+  const outPath = parsed.value.flags.get('--out');
+  if (!outPath) {
+    failCli('tag requires --out <out-path>.');
+  }
+  if (sameResolvedPath(audioPath, outPath)) {
+    failCli('Refusing to overwrite the input audio file. Provide a different --out path.');
+  }
+
+  let inputBytes: Uint8Array;
+  try {
+    inputBytes = readBytes(audioPath);
+  } catch (err) {
+    failCli(`Could not read audio file "${audioPath}": ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  const meta: CoreModule.TagMeta = {};
+  const htmlPath = parsed.value.flags.get('--html');
+  if (htmlPath !== undefined) {
+    let html: string;
+    try {
+      html = readFileSync(htmlPath, 'utf8');
+    } catch (err) {
+      failCli(`Could not read HTML file "${htmlPath}": ${err instanceof Error ? err.message : String(err)}`);
+    }
+    const srcRes = core.parseImportedSource(html);
+    if (!srcRes.ok) failCli(`${srcRes.error}: ${srcRes.message}`);
+    const built = core.buildTagMeta(srcRes.value.record, {
+      title: true,
+      artist: true,
+      genre: true,
+      description: true,
+      urls: true,
+      date: true,
+      copyright: true,
+      trackId: true,
+    });
+    Object.assign(meta, built.meta);
+    for (const note of built.notes) {
+      process.stderr.write(`Note: ${note}\n`);
+    }
+  }
+
+  const assignFlag = (flag: string, key: keyof CoreModule.TagMeta): void => {
+    const val = parsed.value.flags.get(flag);
+    if (val !== undefined) meta[key] = val;
+  };
+  assignFlag('--title', 'title');
+  assignFlag('--artist', 'artist');
+  assignFlag('--album-artist', 'albumArtist');
+  assignFlag('--album', 'album');
+  assignFlag('--genre', 'genre');
+  assignFlag('--date', 'date');
+  assignFlag('--description', 'description');
+  assignFlag('--copyright', 'copyright');
+  assignFlag('--track-id', 'soundcloudTrackId');
+  assignFlag('--track-url', 'trackUrl');
+  assignFlag('--artist-url', 'artistUrl');
+
+  const coverPath = parsed.value.flags.get('--cover');
+  let artwork: CoreModule.Artwork | undefined;
+  if (coverPath !== undefined) {
+    try {
+      artwork = { bytes: readBytes(coverPath) };
+    } catch (err) {
+      failCli(`Could not read cover artwork "${coverPath}": ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  const tagged = core.writeTags(inputBytes, meta, artwork);
+  if (!tagged.ok) failCli(`${tagged.error}: ${tagged.message}`);
+
+  try {
+    writeFileSync(outPath, tagged.value.bytes);
+  } catch (err) {
+    failCli(`Could not write output file "${outPath}": ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  process.stdout.write(`${JSON.stringify({ outPath: resolve(outPath), ...tagged.value.report }, null, 2)}\n`);
+  return 0;
+}
+
+async function main(): Promise<number> {
+  const argv = process.argv.slice(2);
+  if (argv.length === 0) {
+    process.stderr.write(USAGE);
+    return 1;
+  }
+  const cmd = argv[0]!;
+  if (cmd === '-h' || cmd === '--help') {
+    process.stdout.write(USAGE);
+    return 0;
+  }
+  const rest = argv.slice(1);
+  switch (cmd) {
+    case 'normalize':
+      return cmdNormalize(rest);
+    case 'parse':
+      return cmdParse(rest);
+    case 'inspect':
+      return cmdInspect(rest);
+    case 'tag':
+      return cmdTag(rest);
+    default:
+      failCli(`Unknown command: ${cmd}\n\n${USAGE}`);
+  }
+}
+
+const code = await main();
+process.exitCode = code;

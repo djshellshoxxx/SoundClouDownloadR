@@ -4,6 +4,8 @@ import { normalizeTrackUrl } from '../url/normalize';
 
 /** Imported pages are untrusted text. 5 MiB covers real pages with headroom. */
 export const MAX_SOURCE_CHARS = 5 * 1024 * 1024;
+export const MAX_JSON_CHARS = 4 * 1024 * 1024;
+export const MAX_JSON_DEPTH = 64;
 const MAX_TRANSCODINGS = 50;
 const MAX_URL = 2048;
 
@@ -26,6 +28,8 @@ export function parseImportedSource(text: string, opts: { userUrl?: string } = {
   if (text.length > MAX_SOURCE_CHARS) return fail('too-large', 'The imported source is larger than 5 MiB.');
 
   const json = locateHydrationJson(text);
+  if (json === 'too-large') return fail('too-large', 'The hydration data exceeds the maximum allowed size.');
+  if (json === 'too-deep') return fail('invalid-source', 'The hydration data is nested too deeply.');
   if (json === 'truncated') return fail('invalid-source', 'The hydration data is cut off (unterminated). Re-save the full page source.');
   if (json === null) return fail('unrecognized-format', 'No SoundCloud hydration data found. The page format may have changed, or this is not a track page.');
 
@@ -125,32 +129,50 @@ function field<T>(value: T | null): Field<T> {
 }
 
 /** Find the JSON text of `__sc_hydration = [...]` by string-aware bracket matching. No eval. */
-function locateHydrationJson(text: string): string | 'truncated' | null {
-  const trimmed = text.trimStart();
-  let start: number;
-  const marker = text.indexOf('__sc_hydration');
-  if (marker >= 0) {
-    const eq = text.indexOf('=', marker);
-    if (eq < 0) return null;
-    start = eq + 1;
-    while (start < text.length && /\s/.test(text.charAt(start))) start++;
-  } else if (trimmed.startsWith('[')) {
+function locateHydrationJson(text: string): string | 'truncated' | 'too-large' | 'too-deep' | null {
+  const MARKER = '__sc_hydration';
+  let start = -1;
+  let searchFrom = 0;
+  while (searchFrom < text.length) {
+    const marker = text.indexOf(MARKER, searchFrom);
+    if (marker < 0) break;
+    let p = marker + MARKER.length;
+    while (p < text.length && /\s/.test(text.charAt(p))) p++;
+    if (text.charAt(p) === '=') {
+      p++;
+      while (p < text.length && /\s/.test(text.charAt(p))) p++;
+      if (text.charAt(p) === '[') {
+        start = p;
+        break;
+      }
+    }
+    searchFrom = marker + MARKER.length;
+  }
+  if (start < 0) {
+    const trimmed = text.trimStart();
+    if (!trimmed.startsWith('[')) return null;
     start = text.length - trimmed.length;
-  } else {
-    return null;
   }
   if (text.charAt(start) !== '[') return null;
 
   let depth = 0;
   let inString = false;
   for (let i = start; i < text.length; i++) {
+    if (i - start >= MAX_JSON_CHARS) return 'too-large';
     const c = text.charCodeAt(i);
     if (inString) {
       if (c === 0x5c) i++; // backslash escapes next char
       else if (c === 0x22) inString = false;
-    } else if (c === 0x22) inString = true;
-    else if (c === 0x5b) depth++;
-    else if (c === 0x5d && --depth === 0) return text.slice(start, i + 1);
+    } else if (c === 0x22) {
+      inString = true;
+    } else if (c === 0x5b || c === 0x7b) {
+      depth++;
+      if (depth > MAX_JSON_DEPTH) return 'too-deep';
+    } else if (c === 0x5d || c === 0x7d) {
+      depth--;
+      if (depth === 0) return text.slice(start, i + 1);
+      if (depth < 0) return null;
+    }
   }
   return 'truncated';
 }

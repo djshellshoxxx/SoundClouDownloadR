@@ -25,6 +25,25 @@ export interface NormalizedTrackUrl {
 
 const HOSTS = new Set(['soundcloud.com', 'www.soundcloud.com', 'm.soundcloud.com']);
 
+export const SHORTENER_HOSTS: ReadonlySet<string> = new Set([
+  'on.soundcloud.com',
+  'snd.sc',
+  'bit.ly',
+  't.co',
+  'tinyurl.com',
+  'goo.gl',
+  'ow.ly',
+  'is.gd',
+  'buff.ly',
+  'rebrand.ly',
+  'cutt.ly',
+  'shorturl.at',
+]);
+
+export function isKnownShortenerHost(hostname: string): boolean {
+  return SHORTENER_HOSTS.has(hostname.toLowerCase());
+}
+
 /** Known tracking params. Everything else is preserved (it may be needed for private access). */
 function isTrackingParam(key: string): boolean {
   const k = key.toLowerCase();
@@ -44,7 +63,15 @@ const RESERVED_TRACK = new Set([
 ]);
 
 const SEGMENT = /^[\p{L}\p{N}_.~%-]+$/u;
-const PRIVATE_SEGMENT = /^s-[A-Za-z0-9]{1,64}$/;
+const PRIVATE_SEGMENT = /^s-[A-Za-z0-9_-]{1,64}$/;
+
+export function isPrivatePathSegment(seg: string): boolean {
+  return PRIVATE_SEGMENT.test(seg);
+}
+
+export function isSecretQueryKey(decodedKey: string): boolean {
+  return decodedKey.toLowerCase() === 'secret_token';
+}
 
 function safeSegment(raw: string): boolean {
   if (!SEGMENT.test(raw)) return false;
@@ -69,8 +96,11 @@ export function normalizeTrackUrl(input: string): Result<NormalizedTrackUrl, Url
   if (/^view-source:/i.test(text)) text = text.slice('view-source:'.length).trim();
   if (text === '') return fail('empty', 'Paste a SoundCloud track URL.');
   if (text.length > MAX_URL_LENGTH) return fail('too-long', `URL is longer than ${MAX_URL_LENGTH} characters.`);
-  // Pasted links often lack the scheme (soundcloud.com/a/b). Anything that already has a scheme is left alone.
-  if (!/^[a-z][a-z0-9+.-]*:/i.test(text)) text = `https://${text}`;
+  // Pasted links often lack the scheme (soundcloud.com/a/b or soundcloud.com:8080/a/b).
+  // Real schemes (javascript:, data:, http:, https:, etc.) are left alone.
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(text) || /^[a-z0-9-]+(\.[a-z0-9-]+)+:\d+/i.test(text)) {
+    text = `https://${text}`;
+  }
   if (/\s/.test(text)) return fail('invalid-url', 'URL contains whitespace.');
 
   let u: URL;
@@ -84,6 +114,12 @@ export function normalizeTrackUrl(input: string): Result<NormalizedTrackUrl, Url
   }
   if (u.username !== '' || u.password !== '') return fail('credentials', 'URLs with embedded credentials are rejected.');
   if (u.port !== '') return fail('unsupported-port', 'Custom ports are not supported.');
+  if (isKnownShortenerHost(u.hostname)) {
+    return fail(
+      'unsupported-host',
+      'Short-link redirect domains are not followed automatically. Open the link yourself and paste the resolved soundcloud.com track URL.',
+    );
+  }
   // Host check happens after scheme so http is upgraded only for a verified host.
   if (!HOSTS.has(u.hostname)) return fail('unsupported-host', 'Only soundcloud.com track URLs are supported.');
 
@@ -99,7 +135,7 @@ export function normalizeTrackUrl(input: string): Result<NormalizedTrackUrl, Url
   }
   let pathPrivate = false;
   if (extra !== undefined) {
-    if (!PRIVATE_SEGMENT.test(extra)) return fail('unsupported-path', 'Unsupported SoundCloud path.');
+    if (!isPrivatePathSegment(extra)) return fail('unsupported-path', 'Unsupported SoundCloud path.');
     pathPrivate = true;
   }
 
@@ -121,7 +157,7 @@ export function normalizeTrackUrl(input: string): Result<NormalizedTrackUrl, Url
       if (isTrackingParam(key)) removedParams.push(key);
       else {
         kept.push(pair);
-        if (key === 'secret_token') queryPrivate = true;
+        if (isSecretQueryKey(key)) queryPrivate = true;
       }
     }
   }

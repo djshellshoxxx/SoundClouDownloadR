@@ -32,7 +32,7 @@
             <button type="button" id="copy-clean" disabled>Copy clean URL</button>
           </div>
         </form>
-        <p id="url-status" role="status" class="status status-ready">Ready. Paste a track URL.</p>
+        <p id="url-status" role="status" aria-live="polite" class="status status-ready">Ready. Paste a track URL.</p>
         <p id="clean-wrap" hidden>Clean URL: <output id="clean-url" class="mono"></output></p>
         <p id="private-note" class="notice" hidden>This URL carries a private-access token. It is kept in the clean URL so the link still works. Do not share it publicly.</p>
       </section>
@@ -53,7 +53,7 @@
           <input id="source-file" type="file" accept=".html,.htm,.txt,text/html,text/plain" />
           <div class="row"><button type="submit" id="read-source">Read page source</button></div>
         </form>
-        <p id="source-status" role="status" class="status status-ready">Waiting for page source.</p>
+        <p id="source-status" role="status" aria-live="polite" class="status status-ready">Waiting for page source.</p>
       </section>
 
       <section id="track-section" aria-labelledby="h-track" hidden>
@@ -70,16 +70,16 @@
 
       <section aria-labelledby="h-local">
         <h2 id="h-local">5. Local audio (a file you already have)</h2>
-        <p>Choose an audio file the artist authorized for you to have. It is inspected and tagged here, in a worker, without uploading. Your original file is never changed: tagging saves a new copy.</p>
+        <p>Choose an audio file the artist authorized for you to have. It is inspected and tagged here, in a worker, without uploading. Lossless tag and cover-art writing works for <strong>MP3, FLAC, and M4A/MP4</strong> (non-fragmented). <strong>WAV</strong> files support inspection, signal diagnostics, and JSON sidecar export. Your original file is never changed: tagging saves a new copy.</p>
         <div id="drop" class="drop">
-          <label for="audio-input">Choose or drop an audio file (MP3, FLAC, WAV, M4A; up to 200 MiB)</label>
+          <label for="audio-input">Choose or drop an audio file (MP3, FLAC, WAV, M4A/MP4; up to 200 MiB)</label>
           <input id="audio-input" type="file" accept="audio/*,.mp3,.flac,.wav,.m4a,.mp4" />
         </div>
         <div class="row">
           <button type="button" id="cancel" disabled>Cancel</button>
           <progress id="progress" hidden aria-label="Processing"></progress>
         </div>
-        <p id="audio-status" role="status" class="status status-ready">No file chosen.</p>
+        <p id="audio-status" role="status" aria-live="polite" class="status status-ready">No file chosen.</p>
         <div id="audio-report"></div>
 
         <form id="tag-form" hidden>
@@ -99,8 +99,8 @@
             <legend>Cover art</legend>
             <label for="art-input">Cover image file (JPEG or PNG, up to 5 MiB, up to 4096 px)</label>
             <input id="art-input" type="file" accept="image/jpeg,image/png" />
-            <div class="row"><button type="button" id="fetch-art" hidden>Try fetching the page's artwork (contacts sndcdn.com)</button></div>
-            <p id="art-status" class="small" role="status"></p>
+            <div class="row"><button type="button" id="fetch-art" class="btn-secondary" hidden>Try fetching the page's artwork (contacts sndcdn.com)</button></div>
+            <p id="art-status" class="small" role="status" aria-live="polite"></p>
           </fieldset>
           <label class="check"><input type="checkbox" id="preserve" checked disabled /> Preserve original audio (no re-encoding). Conversion is not offered in this version.</label>
           <div class="row"><button type="submit" id="write-tags">Write tags to a copy</button></div>

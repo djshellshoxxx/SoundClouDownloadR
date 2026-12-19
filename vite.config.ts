@@ -6,7 +6,7 @@ const CSP = [
   "script-src 'self'",
   "style-src 'self'",
   "img-src 'self' data: https://*.sndcdn.com",
-  "connect-src https://*.sndcdn.com",
+  "connect-src https:",
   "worker-src 'self'",
   "base-uri 'none'",
   "form-action 'none'",

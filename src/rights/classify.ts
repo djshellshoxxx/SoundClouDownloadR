@@ -1,4 +1,5 @@
 import type { Download, Stream, TrackRecord } from '../model/track';
+import { isKnownShortenerHost } from '../url/normalize';
 
 /** Metadata-time eligibility states (docs/SPECIFICATION.md §6). Runtime states are tracked by the UI. */
 export type DownloadState = 'not-advertised' | 'link-offered' | 'requires-official-site';
@@ -12,6 +13,8 @@ export interface DownloadOption {
   verified: false;
   opensExternalSite: true;
   warning: string;
+  isShortener: boolean;
+  canAttemptLocalFetch: boolean;
 }
 
 export interface RightsReport {
@@ -29,18 +32,28 @@ export interface RightsReport {
 }
 
 export function classifyOptions(track: TrackRecord): RightsReport {
-  const downloads: DownloadOption[] = track.downloads.map((d) => ({
-    title: d.title,
-    source: d.source,
-    destinationUrl: d.destinationUrl,
-    host: hostOf(d.destinationUrl),
-    verified: false,
-    opensExternalSite: true,
-    warning:
-      d.source === 'official'
+  const downloads: DownloadOption[] = track.downloads.map((d) => {
+    const host = hostOf(d.destinationUrl);
+    const isShortener = host !== '' && isKnownShortenerHost(host);
+    const canAttemptLocalFetch =
+      d.source === 'artist-provided' && !isShortener && host !== '' && !isSoundCloudHost(host);
+    const warning = isShortener
+      ? 'Shortened redirect link supplied by the uploader. Shorteners are never followed automatically. Verify the destination before opening or entering any details.'
+      : d.source === 'official'
         ? 'Opens SoundCloud. Sign-in or other conditions may apply there. Availability is not verified here.'
-        : 'Link supplied by the uploader. The destination is not verified. Check the address before entering any details.',
-  }));
+        : 'Link supplied by the uploader. The destination is not verified. Check the address before entering any details.';
+    return {
+      title: d.title,
+      source: d.source,
+      destinationUrl: d.destinationUrl,
+      host,
+      verified: false,
+      opensExternalSite: true,
+      warning,
+      isShortener,
+      canAttemptLocalFetch,
+    };
+  });
 
   let state: DownloadState = 'not-advertised';
   if (downloads.some((d) => d.source === 'official')) state = 'requires-official-site';
@@ -58,8 +71,12 @@ export function classifyOptions(track: TrackRecord): RightsReport {
 
 function hostOf(url: string): string {
   try {
-    return new URL(url).hostname;
+    return new URL(url).hostname.toLowerCase();
   } catch {
     return '';
   }
+}
+
+function isSoundCloudHost(host: string): boolean {
+  return host === 'soundcloud.com' || host.endsWith('.soundcloud.com');
 }

@@ -1,4 +1,5 @@
 import type { Download, Stream, TrackRecord } from '../model/track';
+import { resolveDirectLink, type ResolvedLink } from '../adapters/link-resolve';
 import { isKnownShortenerHost, isSoundCloudHost } from '../url/normalize';
 
 /** Metadata-time eligibility states (docs/SPECIFICATION.md §6). Runtime states are tracked by the UI. */
@@ -15,6 +16,9 @@ export interface DownloadOption {
   warning: string;
   isShortener: boolean;
   canAttemptLocalFetch: boolean;
+  /** Rewritten direct-file URL to fetch, or null. */
+  fetchUrl: string | null;
+  resolved: ResolvedLink | null;
 }
 
 export interface RightsReport {
@@ -35,8 +39,11 @@ export function classifyOptions(track: TrackRecord): RightsReport {
   const downloads: DownloadOption[] = track.downloads.map((d) => {
     const host = hostOf(d.destinationUrl);
     const isShortener = host !== '' && isKnownShortenerHost(host);
-    const canAttemptLocalFetch =
+    const eligible =
       d.source === 'artist-provided' && !isShortener && host !== '' && !isSoundCloudHost(host);
+    const resolved = eligible ? resolveDirectLink(d.destinationUrl) : null;
+    const canAttemptLocalFetch = resolved?.direct === true;
+    const fetchUrl = resolved?.direct ? resolved.url : null;
     const warning = isShortener
       ? 'Shortened redirect link supplied by the uploader. Shorteners are never followed automatically. Verify the destination before opening or entering any details.'
       : d.source === 'official'
@@ -52,6 +59,8 @@ export function classifyOptions(track: TrackRecord): RightsReport {
       warning,
       isShortener,
       canAttemptLocalFetch,
+      fetchUrl,
+      resolved,
     };
   });
 

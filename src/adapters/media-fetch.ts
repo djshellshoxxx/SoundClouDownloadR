@@ -1,7 +1,8 @@
 import { sha256Hex } from '../io/hash';
 import { cancelBodyQuietly, readResponseBytesBounded } from '../io/stream';
 import { fail, ok, type Result } from '../model/result';
-import { isKnownShortenerHost, isSoundCloudHost } from '../url/normalize';
+import { isKnownShortenerHost, isSndcdnHost, isSoundCloudHost } from '../url/normalize';
+import { hostMatchesAllowlist } from './link-resolve';
 
 export type MediaFetchError =
   | 'invalid-url'
@@ -29,6 +30,8 @@ export interface MediaFetchOptions {
   maxBytes?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** Hosts (suffix match) the response may redirect to. Empty/absent: redirects are blocked. */
+  allowRedirectHosts?: readonly string[];
   validateBytes?: (bytes: Uint8Array) => Result<unknown, string>;
 }
 
@@ -67,7 +70,7 @@ export async function fetchAuthorizedMedia(
       'Short-link redirect domains are not followed automatically.',
     );
   }
-  if (isSoundCloudHost(host)) {
+  if (isSoundCloudHost(host) || isSndcdnHost(host)) {
     return fail(
       'soundcloud-host-blocked',
       'SoundCloud hosts are not fetched directly from the browser. Open SoundCloud instead.',
@@ -84,6 +87,8 @@ export async function fetchAuthorizedMedia(
     return fail('cors-or-network', 'Fetch API is not available in this environment.');
   }
 
+  const allow = (opts.allowRedirectHosts ?? []).filter((h) => typeof h === 'string' && h !== '');
+  const follow = allow.length > 0;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_MEDIA_TIMEOUT_MS;
 
   if (opts.signal?.aborted) {
@@ -111,11 +116,11 @@ export async function fetchAuthorizedMedia(
       mode: 'cors',
       credentials: 'omit',
       referrerPolicy: 'no-referrer',
-      redirect: 'error',
+      redirect: follow ? 'follow' : 'error',
       signal: ctl.signal,
     });
 
-    if (res.type === 'opaqueredirect' || res.redirected) {
+    if (res.type === 'opaqueredirect' || (res.redirected && !follow)) {
       await cancelBodyQuietly(res.body);
       return fail('redirect-blocked', 'Cross-origin redirects are not followed automatically.');
     }
@@ -134,10 +139,19 @@ export async function fetchAuthorizedMedia(
         finalParsed.password !== '' ||
         finalParsed.port !== '' ||
         isKnownShortenerHost(finalParsed.hostname) ||
-        isSoundCloudHost(finalParsed.hostname)
+        isSoundCloudHost(finalParsed.hostname) ||
+        isSndcdnHost(finalParsed.hostname)
       ) {
         await cancelBodyQuietly(res.body);
         return fail('redirect-blocked', 'Cross-origin redirects are not followed automatically.');
+      }
+    }
+
+    if (follow && res.url) {
+      const fh = new URL(res.url).hostname.toLowerCase();
+      if ((res.redirected || fh !== host) && fh !== host && !hostMatchesAllowlist(fh, allow)) {
+        await cancelBodyQuietly(res.body);
+        return fail('redirect-blocked', 'Redirect target host is not allowed.');
       }
     }
 

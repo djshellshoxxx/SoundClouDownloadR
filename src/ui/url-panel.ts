@@ -1,4 +1,5 @@
 import { METADATA_ADAPTER, resolveMetadata } from '../adapters/metadata';
+import type { TrackRecord } from '../model/track';
 import { normalizeTrackUrl, type UrlError } from '../url/normalize';
 import { $, clear, externalLink } from './dom';
 import { setStatus } from './status';
@@ -10,7 +11,10 @@ const UNSUPPORTED: ReadonlySet<UrlError> = new Set([
   'unsupported-port',
 ]);
 
-export function initUrlPanel(opts: { onCleanUrl: (url: string | null) => void }): void {
+export function initUrlPanel(opts: {
+  onCleanUrl: (url: string | null) => void;
+  onMetadata: (track: TrackRecord) => void;
+}): void {
   const urlInput = $<HTMLInputElement>('url-input');
   const urlStatus = $('url-status');
   const useClean = $<HTMLButtonElement>('use-clean');
@@ -21,7 +25,9 @@ export function initUrlPanel(opts: { onCleanUrl: (url: string | null) => void })
   const openTrack = $('open-track');
   let cleanUrl: string | null = null;
 
-  $('adapter-note').textContent = `Automatic retrieval is unavailable. ${METADATA_ADAPTER.reason}`;
+  $('adapter-note').textContent = METADATA_ADAPTER.available
+    ? `Title, artist and artwork load automatically after Analyze. Import the page source only to see download links and extra details. ${METADATA_ADAPTER.reason}`
+    : `Automatic retrieval is unavailable. ${METADATA_ADAPTER.reason}`;
 
   $<HTMLFormElement>('url-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
@@ -46,7 +52,7 @@ export function initUrlPanel(opts: { onCleanUrl: (url: string | null) => void })
     const removed = r.value.removedParams.length
       ? ` Removed tracking: ${r.value.removedParams.join(', ')}.`
       : ' No tracking parameters found.';
-    setStatus(urlStatus, 'loading', `URL looks good.${removed} Checking for an approved metadata route…`);
+    setStatus(urlStatus, 'loading', `URL looks good.${removed} Fetching public track details…`);
     clear(openTrack);
     openTrack.append(externalLink(cleanUrl, 'Open the track page'));
     const submittedUrl = cleanUrl;
@@ -56,14 +62,15 @@ export function initUrlPanel(opts: { onCleanUrl: (url: string | null) => void })
       setStatus(
         urlStatus,
         r.value.hasPrivateToken ? 'private' : 'blocked',
-        `URL is valid.${removed} Automatic retrieval is blocked by design: import the page source in step 2.`,
+        `URL is valid.${removed} Track details could not be loaded automatically (${meta.message}). Import the page source in step 2.`,
       );
     } else {
       setStatus(
         urlStatus,
         'ok',
-        `URL is valid.${removed} Metadata retrieved from an approved route.`,
+        `URL is valid.${removed} Track details loaded. For download links, import the page source in step 2, or paste a file link in step 4b.`,
       );
+      opts.onMetadata(meta.value);
     }
   });
 

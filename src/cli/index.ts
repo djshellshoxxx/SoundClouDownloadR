@@ -37,6 +37,12 @@ Usage:
   node src/cli/index.ts parse <html-path> [--url <url>]
   node src/cli/index.ts inspect <audio-path>
   node src/cli/index.ts tag <audio-path> --out <out-path> [options]
+  node src/cli/index.ts analyze <soundcloud-track-url>
+  node src/cli/index.ts fetch <direct-file-url> --out <path> [--url <soundcloud-track-url>] [--max-mb N]
+
+Analyze: fetches title/artist/artwork via SoundCloud's public oEmbed endpoint and prints JSON.
+Fetch: downloads an authorized direct HTTPS audio file (never SoundCloud hosts) after validating it;
+  refuses to overwrite --out; with --url, writes title/artist/source-URL tags from oEmbed.
 
 Tag options:
   --out <path>          Output file path (required; must differ from input path)
@@ -345,12 +351,20 @@ function cmdTag(args: readonly string[]): number {
   const tagged = core.writeTags(inputBytes, meta, artwork);
   if (!tagged.ok) failCli(`${tagged.error}: ${tagged.message}`);
 
+  writeOutputFile(outPath, tagged.value.bytes, false);
+
+  process.stdout.write(`${JSON.stringify({ outPath: resolve(outPath), ...tagged.value.report }, null, 2)}\n`);
+  return 0;
+}
+
+function writeOutputFile(outPath: string, bytes: Uint8Array, exclusive: boolean): void {
   let hasWriteError = false;
   let writeError: unknown = null;
   let fd: number | undefined;
   try {
-    fd = openSync(outPath, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW, 0o666);
-    writeFileSync(fd, tagged.value.bytes);
+    const excl = exclusive ? constants.O_EXCL : constants.O_TRUNC;
+    fd = openSync(outPath, constants.O_WRONLY | constants.O_CREAT | excl | constants.O_NOFOLLOW, 0o666);
+    writeFileSync(fd, bytes);
   } catch (err) {
     hasWriteError = true;
     writeError = err;
@@ -369,8 +383,81 @@ function cmdTag(args: readonly string[]): number {
   if (hasWriteError) {
     failCli(`Could not write output file "${outPath}": ${writeError instanceof Error ? writeError.message : String(writeError)}`);
   }
+}
 
-  process.stdout.write(`${JSON.stringify({ outPath: resolve(outPath), ...tagged.value.report }, null, 2)}\n`);
+async function cmdAnalyze(args: readonly string[]): Promise<number> {
+  const parsed = parseArgs(args, new Set());
+  if (!parsed.ok) failCli(parsed.message);
+  if (parsed.value.help) {
+    process.stdout.write(USAGE);
+    return 0;
+  }
+  if (parsed.value.positionals.length !== 1) failCli('analyze requires exactly one <url> argument.');
+  const norm = core.normalizeTrackUrl(parsed.value.positionals[0]!);
+  if (!norm.ok) failCli(`${norm.error}: ${norm.message}`);
+  const meta = await core.resolveMetadata(norm.value.url);
+  if (!meta.ok) failCli(`${meta.error}: ${meta.message}`);
+  process.stdout.write(`${JSON.stringify(meta.value, null, 2)}\n`);
+  return 0;
+}
+
+async function cmdFetch(args: readonly string[]): Promise<number> {
+  const parsed = parseArgs(args, new Set(['--out', '--url', '--max-mb']));
+  if (!parsed.ok) failCli(parsed.message);
+  if (parsed.value.help) {
+    process.stdout.write(USAGE);
+    return 0;
+  }
+  if (parsed.value.positionals.length !== 1) failCli('fetch requires exactly one <direct-file-url> argument.');
+  const fileUrl = parsed.value.positionals[0]!;
+  const outPath = parsed.value.flags.get('--out');
+  if (!outPath) failCli('fetch requires --out <path>.');
+  if (existsSync(outPath)) failCli(`Refusing to overwrite existing file "${outPath}".`);
+  let maxBytes = core.MAX_AUDIO_BYTES;
+  const maxMb = parsed.value.flags.get('--max-mb');
+  if (maxMb !== undefined) {
+    const n = Number(maxMb);
+    if (!Number.isFinite(n) || n <= 0) failCli('--max-mb must be a positive number.');
+    maxBytes = Math.min(Math.floor(n * 1024 * 1024), core.MAX_AUDIO_BYTES);
+  }
+
+  let track: CoreModule.TrackRecord | null = null;
+  const scUrl = parsed.value.flags.get('--url');
+  if (scUrl !== undefined) {
+    const norm = core.normalizeTrackUrl(scUrl);
+    if (!norm.ok) failCli(`${norm.error}: ${norm.message}`);
+    const meta = await core.resolveMetadata(norm.value.url);
+    if (!meta.ok) failCli(`${meta.error}: ${meta.message}`);
+    track = meta.value;
+  }
+
+  const link = core.resolveDirectLink(fileUrl);
+  if (!link.direct) failCli(`Not a direct file link: ${link.note}`);
+  const res = await core.fetchAuthorizedMedia(link.url, {
+    maxBytes,
+    allowRedirectHosts: link.allowRedirectHosts,
+    validateBytes: (bytes) => {
+      const probed = core.inspectAudio(bytes);
+      return probed.ok ? core.ok(probed.value) : core.fail('validation-failed', probed.message);
+    },
+  });
+  if (!res.ok) failCli(`${res.error}: ${res.message}`);
+
+  const probe = core.inspectAudio(res.value.bytes);
+  if (!probe.ok) failCli(`${probe.error}: ${probe.message}`);
+  let bytes = res.value.bytes;
+  if (track !== null) {
+    const built = core.buildTagMeta(track, { title: true, artist: true, genre: false, description: false, urls: true, date: false, copyright: false, trackId: true });
+    for (const note of built.notes) process.stderr.write(`Note: ${note}\n`);
+    const tagged = core.writeTags(bytes, built.meta);
+    if (!tagged.ok) failCli(`${tagged.error}: ${tagged.message}`);
+    bytes = tagged.value.bytes;
+  }
+  writeOutputFile(outPath, bytes, true);
+  const sha256 = await core.sha256Hex(bytes);
+  process.stdout.write(
+    `${JSON.stringify({ outPath: resolve(outPath), container: probe.value.container, bytes: bytes.byteLength, sha256, tagged: track !== null }, null, 2)}\n`,
+  );
   return 0;
 }
 
@@ -395,6 +482,10 @@ async function main(): Promise<number> {
       return cmdInspect(rest);
     case 'tag':
       return cmdTag(rest);
+    case 'analyze':
+      return cmdAnalyze(rest);
+    case 'fetch':
+      return cmdFetch(rest);
     default:
       failCli(`Unknown command: ${cmd}\n\n${USAGE}`);
   }

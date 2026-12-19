@@ -2,17 +2,17 @@
 
 **SoundClouDownloadR** is a privacy-first, static-web application for discovering artist-authorized SoundCloud downloads, inspecting track and artist information, comparing advertised audio formats, and preserving metadata and artwork in audio files processed locally.
 
-> **Project status: v0.1 IMPLEMENTED (Phases 1–7).** Verified for Chromium, the Node.js CLI, and GitHub Pages ([live site](https://djshellshoxxx.github.io/SoundClouDownloadR/)). Physical macOS/iOS/Android devices, non-Chromium browsers (Safari, Firefox, Edge), a live external CORS host check, a manual screen-reader audit, and an independent external security audit remain open (see [Testing](docs/TESTING.md)). This is **not** a stream ripper: it never saves audio from SoundCloud streams. A URL alone does **not** guarantee that browser security rules or the SoundCloud API permit direct audio retrieval.
+> **Project status: v0.1 IMPLEMENTED (Phases 1–7).** Track metadata uses SoundCloud's public oEmbed endpoint (browser and CLI), not yet verified against live SoundCloud from a browser. Verified for Chromium, the Node.js CLI, and GitHub Pages ([live site](https://djshellshoxxx.github.io/SoundClouDownloadR/)). Physical macOS/iOS/Android devices, non-Chromium browsers (Safari, Firefox, Edge), a live external CORS host check, a manual screen-reader audit, and an independent external security audit remain open (see [Testing](docs/TESTING.md)). This is **not** a stream ripper: it never saves audio from SoundCloud streams. A URL alone does **not** guarantee that browser security rules or the SoundCloud API permit direct audio retrieval.
 
 **Design goals:** GitHub Pages hosting · no application backend · no database · no tracking · browser-local processing · preserve source quality · mobile-accessible UI.
 
 ## What it does
 
 1. Accept a SoundCloud track URL and normalize it, removing analytics parameters such as `utm_*` or `si` while **preserving private-track access tokens and other functional parameters** (including scheme-less/bare-host handling and shortener rejection).
-2. Resolve track and artist information using explicitly permitted, browser-accessible metadata sources. When browser restrictions block automatic retrieval, provide a local page-source import fallback.
+2. Resolve track and artist information via SoundCloud's public oEmbed endpoint (`src/adapters/oembed.ts`): title, uploader, artwork, description and track ID. When browser CORS blocks the request, provide a local page-source import fallback.
 3. Display title, uploader, duration, artwork, description, genre, track link, artist link, publication date and other available fields with provenance and unknown-value handling.
 4. Show all advertised streaming renditions, sorted within comparable categories by quality, **separately from artist-authorized downloadable files**. Do not label a stream as a downloadable original.
-5. Open official SoundCloud or artist-provided download destinations. Attempt user-triggered, CORS-accessible authorized media fetches strictly outside SoundCloud and known shorteners, or process locally imported authorized files.
+5. Open official SoundCloud or artist-provided download destinations. Download from a rights-holder file link the user pastes, after a consent confirmation (`src/adapters/link-resolve.ts`: Dropbox, Google Drive, archive.org, GitHub file links, direct audio URLs; landing pages open in a new tab). Never fetch SoundCloud or sndcdn audio. Also process locally imported authorized files.
 6. Inspect locally accessible audio (`MP3`, `FLAC`, `WAV`, `MP4/M4A`), compute waveform signal diagnostics, and optionally embed tags, description, JPEG/PNG artwork, source URLs and provenance losslessly into supported formats.
 7. Export a track metadata JSON record even when no audio can be downloaded.
 
@@ -31,10 +31,11 @@
 | --- | --- |
 | URL normalization (tracking stripped, private tokens kept, scheme-less/bare-host handling, shortener & hostile input rejection) | Implemented, unit + seeded fuzz tested |
 | Inert page-source HTML parser (`__sc_hydration` scan skipping non-assignment occurrences/comments, depth/size limits, `/s-TOKEN` & viewer/auth/stream-URL stripping) and metadata JSON export | Implemented, tested with synthetic fixtures + fuzz |
-| Automatic metadata fetch from SoundCloud | **Intentionally disabled.** No compliant browser-only route verified (spec §9) |
+| Automatic track metadata via SoundCloud oEmbed (`src/adapters/oembed.ts`: title, uploader, artwork, description, track ID); page-source import fallback when blocked | Implemented; live browser CORS check open |
 | Stream vs download separation, quality grouping, and full 8-state eligibility state machine (`src/rights/state-machine.ts`) | Implemented |
 | Official / artist-provided download links (open on the provider site) | Implemented |
-| User-triggered CORS-accessible authorized media fetch (`src/adapters/media-fetch.ts`: `redirect: 'error'`, bounded stream read, shortener/SoundCloud host blocking, SHA-256 verification) | Implemented, unit + stress tested; live external CORS host check open |
+| User-triggered authorized media fetch (`src/adapters/media-fetch.ts`: redirects blocked by default, allowlisted file-host redirects only via `allowRedirectHosts`, bounded stream read, shortener/SoundCloud/sndcdn host blocking, SHA-256 verification) | Implemented, unit + stress tested; live external CORS host check open |
+| File-link download panel (step 4b: paste file link + consent; resolves direct-download form, fetches, validates audio, loads into tagging; Web Share on mobile) | Implemented; landing-page links open in a new tab |
 | Local inspection: `MP3`, `FLAC`, `WAV`, `MP4/M4A` | Implemented; verified against `ffmpeg`, `ffprobe`, and `mediainfo` across 10 fixtures |
 | Waveform signal diagnostics | Implemented: WAV PCM streaming in O(1) extra memory + opt-in Web Audio decode for non-WAV ≤ 50 MiB |
 | Lossless tag + JPEG/PNG cover-art writing | Implemented: `MP3` (ID3v2.4 + plain ID3v2.3 carry-over), `FLAC` (Vorbis + `PICTURE`), non-fragmented `MP4/M4A` (iTunes atoms + `----` provenance + `stco`/`co64` offset shifting). `WAV` and fragmented MP4: sidecar JSON only |
@@ -45,7 +46,7 @@
 
 ### Where the page source fits (change request, 2026-12-17)
 
-The app never calls a SoundCloud API. Track data comes from the HTML page you import. From that page it takes public metadata and any download the **page itself advertises** (`downloadable: true` sends you to SoundCloud's own download; an uploader's purchase/free-download link is shown as an unverified external link). It does **not** pull audio out of the page's stream entries when a track is marked not downloadable, because that would bypass the uploader's download setting. See [Specification section 10](docs/SPECIFICATION.md).
+Track data comes from SoundCloud's public oEmbed endpoint, or from the HTML page you import when that request is blocked. From that page it takes public metadata and any download the **page itself advertises** (`downloadable: true` sends you to SoundCloud's own download; an uploader's purchase/free-download link is shown as an unverified external link). It does **not** pull audio out of the page's stream entries when a track is marked not downloadable, because that would bypass the uploader's download setting. See [Specification section 10](docs/SPECIFICATION.md).
 
 ## Workflow
 
@@ -124,11 +125,13 @@ npm run cli -- normalize <url>
 npm run cli -- parse <html-path> [--url <url>]
 npm run cli -- inspect <audio-path>
 npm run cli -- tag <audio-path> --out <out-path> [options]
+npm run cli -- analyze <url>                                  # oEmbed metadata JSON
+npm run cli -- fetch <file-url> --out <path> [--url <soundcloud-url>] [--max-mb N]
 ```
 
 Production builds use the explicit base path `/SoundClouDownloadR/` (override with `VITE_BASE`). `.github/workflows/pages.yml` builds, checks and deploys to GitHub Pages from `main`: https://djshellshoxxx.github.io/SoundClouDownloadR/
 
-Source layout: `src/url` (normalizer), `src/source` (page parser), `src/model`, `src/rights` (classifier + 8-state machine), `src/quality`, `src/export`, `src/io` (bounded stream read + SHA-256), `src/adapters` (disabled metadata route + authorized media fetch), `src/audio` (inspection, diagnostics, lossless tagging, worker), `src/ui` (modular panels), `src/core` (zero-DOM portable barrel), `src/cli` (Node.js CLI), `src/main.ts`.
+Source layout: `src/url` (normalizer), `src/source` (page parser), `src/model`, `src/rights` (classifier + 8-state machine), `src/quality`, `src/export`, `src/io` (bounded stream read + SHA-256), `src/adapters` (oEmbed metadata, file-link resolver, authorized media fetch), `src/audio` (inspection, diagnostics, lossless tagging, worker), `src/ui` (modular panels), `src/core` (zero-DOM portable barrel), `src/cli` (Node.js CLI), `src/main.ts`.
 
 ## Engineering and contribution guidance
 

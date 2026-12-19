@@ -11,6 +11,7 @@ import type { TrackRecord } from '../model/track';
 import type { EligibilityEvent } from '../rights/state-machine';
 import { isSndcdnHost } from '../url/normalize';
 import { $, clear, formatBytes, formatDuration, h, safeHttpsHref, saveBlob } from './dom';
+import { shareButton } from './fetch-file';
 import { setStatus } from './status';
 
 const MAX_DECODE_BYTES = 50 * 1024 * 1024;
@@ -520,7 +521,7 @@ export function initAudioPanel(opts: {
           : []),
         ...notes.map((n) => h('p', { class: 'small' }, n)),
         ...res.report.warnings.map((w) => h('p', { class: 'notice' }, w)),
-        h('div', { class: 'row' }, save),
+        h('div', { class: 'row' }, save, ...[shareButton(new File([res.bytes], name.filename, { type: mime }))].filter((b): b is HTMLButtonElement => b !== null)),
       );
     } catch (e) {
       if (myTagGen !== tagGen || myInspectGen !== inspectGen || audioFile !== fileSnapshot) return;

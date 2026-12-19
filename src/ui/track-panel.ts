@@ -4,8 +4,16 @@ import type { TrackRecord } from '../model/track';
 import { isSndcdnHost } from '../url/normalize';
 import { $, clear, externalLink, formatDuration, h, safeHttpsHref, saveBlob } from './dom';
 
-function statusBadge(status: string): HTMLElement {
-  const label = status === 'advertised' ? 'from imported page' : status === 'unknown' ? 'unknown' : status;
+function statusBadge(f: { status: string; source?: string } | string): HTMLElement {
+  const { status, source } = typeof f === 'string' ? { status: f, source: undefined } : f;
+  const label =
+    status === 'advertised'
+      ? source === 'soundcloud-public'
+        ? 'from SoundCloud oEmbed'
+        : 'from imported page'
+      : status === 'unknown'
+        ? 'unknown'
+        : status;
   return h('span', { class: 'badge' }, label);
 }
 
@@ -52,27 +60,27 @@ export function initTrackPanel(opts: {
     exportNote.textContent = '';
     clear(body);
     const dl = h('dl', { class: 'fields' });
-    const add = (label: string, content: Node | string | null, status: string) => {
+    const add = (label: string, content: Node | string | null, status: { status: string; source?: string } | string) => {
       dl.append(
         h('dt', {}, label),
         h('dd', {}, content ?? h('em', {}, 'Not stated in the page'), statusBadge(status)),
       );
     };
-    add('Title', t.title.value, t.title.status);
+    add('Title', t.title.value, t.title);
     add(
       'Uploader',
       t.uploader.value && t.uploaderUrl.value ? externalLink(t.uploaderUrl.value, t.uploader.value) : t.uploader.value,
-      t.uploader.status,
+      t.uploader,
     );
-    add('Original artist', t.originalArtist.value, t.originalArtist.status);
-    add('Duration', t.durationMs.value === null ? null : formatDuration(t.durationMs.value / 1000), t.durationMs.status);
-    add('Published', t.createdAt.value, t.createdAt.status);
-    add('Genre', t.genre.value, t.genre.status);
-    add('License', t.license.value, t.license.status);
+    add('Original artist', t.originalArtist.value, t.originalArtist);
+    add('Duration', t.durationMs.value === null ? null : formatDuration(t.durationMs.value / 1000), t.durationMs);
+    add('Published', t.createdAt.value, t.createdAt);
+    add('Genre', t.genre.value, t.genre);
+    add('License', t.license.value, t.license);
     add(
       'Downloads enabled by uploader',
       t.downloadFlag.value === null ? null : t.downloadFlag.value ? 'Yes' : 'No',
-      t.downloadFlag.status,
+      t.downloadFlag,
     );
     add('Track page', externalLink(t.canonicalUrl, t.canonicalUrl), 'advertised');
     body.append(dl);

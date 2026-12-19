@@ -69,6 +69,19 @@
         <div id="options-body"></div>
       </section>
 
+      <section aria-labelledby="h-link">
+        <h2 id="h-link">4b. Download from a file link</h2>
+        <p class="small">Paste a file link the artist or rights holder gave you: Dropbox, Google Drive, archive.org, GitHub, or any https link to an <code>.mp3</code>, <code>.flac</code>, <code>.wav</code> or <code>.m4a</code> file. The file comes straight from that host (no proxy), is checked as audio, then goes to step 5 for tagging. Hosts that block cross-site downloads need a manual download.</p>
+        <form id="link-form" novalidate>
+          <label for="link-input">File link</label>
+          <input id="link-input" name="link" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="4096" aria-describedby="link-status" placeholder="https://www.dropbox.com/s/abc/track.wav?dl=0" />
+          <label class="check"><input type="checkbox" id="link-consent" /> I own this file or the rights holder lets me download it.</label>
+          <div class="row"><button type="submit" id="link-fetch">Download</button><button type="button" id="link-cancel" class="btn-secondary" disabled>Cancel</button></div>
+        </form>
+        <p id="link-status" role="status" aria-live="polite" class="status status-ready">Paste a file link.</p>
+        <div id="link-result"></div>
+      </section>
+
       <section aria-labelledby="h-local">
         <h2 id="h-local">5. Local audio (a file you already have)</h2>
         <p>Choose an audio file the artist authorized for you to have. It is inspected and tagged here, in a worker, without uploading. Lossless tag and cover-art writing works for <strong>MP3, FLAC, and M4A/MP4</strong> (non-fragmented). <strong>WAV</strong> files support inspection, signal diagnostics, and JSON sidecar export. Your original file is never changed: tagging saves a new copy.</p>

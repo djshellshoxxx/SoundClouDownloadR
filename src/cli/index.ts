@@ -431,8 +431,11 @@ async function cmdFetch(args: readonly string[]): Promise<number> {
     track = meta.value;
   }
 
-  const res = await core.fetchAuthorizedMedia(fileUrl, {
+  const link = core.resolveDirectLink(fileUrl);
+  if (!link.direct) failCli(`Not a direct file link: ${link.note}`);
+  const res = await core.fetchAuthorizedMedia(link.url, {
     maxBytes,
+    allowRedirectHosts: link.allowRedirectHosts,
     validateBytes: (bytes) => {
       const probed = core.inspectAudio(bytes);
       return probed.ok ? core.ok(probed.value) : core.fail('validation-failed', probed.message);

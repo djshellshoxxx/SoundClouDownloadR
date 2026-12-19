@@ -42,7 +42,19 @@ const CLIP_THRESHOLD = 0.9999;
 const MAX_WINDOWS = 64;
 const WINDOW_FRAMES = 2048;
 const SILENCE_POWER_FLOOR = 1e-12;
+const SILENCE_DB_FLOOR = 10 * Math.log10(SILENCE_POWER_FLOOR);
 const MAX_WAV_CHUNKS = 4096;
+const WAV_GUID_TAIL = [0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71] as const;
+
+function extensibleSubFormatTag(bytes: Uint8Array, guidOffset: number): number {
+  const tag = u16le(bytes, guidOffset);
+  if (tag !== 1 && tag !== 3) return 0;
+  if (u16le(bytes, guidOffset + 2) !== 0) return 0;
+  for (let i = 0; i < WAV_GUID_TAIL.length; i++) {
+    if (bytes[guidOffset + 4 + i] !== WAV_GUID_TAIL[i]) return 0;
+  }
+  return tag;
+}
 
 const BAND_DEFS = [
   { key: 'subBass', freqHz: 40 },
@@ -61,8 +73,8 @@ interface GoertzelBandSpec {
 
 interface SampleStats {
   peakLinear: number;
-  sumSq: number;
-  sum: number;
+  rmsLinear: number;
+  dcOffset: number;
   clippedSamples: number;
 }
 
@@ -77,7 +89,9 @@ interface WavFormat {
 }
 
 function toDbfs(linear: number): number | null {
-  return linear > 0 ? 20 * Math.log10(linear) : null;
+  if (!(linear > 0) || !Number.isFinite(linear)) return null;
+  const db = 20 * Math.log10(linear);
+  return Number.isFinite(db) ? db : null;
 }
 
 function buildDiagnostics(
@@ -87,11 +101,10 @@ function buildDiagnostics(
   stats: SampleStats,
   bandEnergyDb: BandEnergyDb,
 ): SignalDiagnostics {
-  const totalSamples = channels * sampleFrames;
-  const rmsLinear = Math.sqrt(stats.sumSq / totalSamples);
   const peakDbfs = toDbfs(stats.peakLinear);
-  const rmsDbfs = toDbfs(rmsLinear);
-  const crestFactorDb = peakDbfs !== null && rmsDbfs !== null ? peakDbfs - rmsDbfs : null;
+  const rmsDbfs = toDbfs(stats.rmsLinear);
+  const rawCrest = peakDbfs !== null && rmsDbfs !== null ? peakDbfs - rmsDbfs : null;
+  const crestFactorDb = rawCrest !== null && Number.isFinite(rawCrest) ? rawCrest : null;
 
   return {
     sampleRateHz,
@@ -101,7 +114,7 @@ function buildDiagnostics(
     peakDbfs,
     rmsDbfs,
     crestFactorDb,
-    dcOffset: stats.sum / totalSamples,
+    dcOffset: stats.dcOffset,
     clippedSamples: stats.clippedSamples,
     bandEnergyDb,
     disclaimer: DIAGNOSTICS_DISCLAIMER,
@@ -156,18 +169,25 @@ function activeGoertzelBands(sampleRateHz: number): GoertzelBandSpec[] {
   return specs;
 }
 
-function goertzelPower(samples: Float32Array, offset: number, windowLen: number, hann: Float64Array, coeff: number): number {
+function goertzelPower(
+  samples: ArrayLike<number>,
+  offset: number,
+  windowLen: number,
+  hann: Float64Array,
+  coeff: number,
+  scale: number,
+): number {
   let s1 = 0;
   let s2 = 0;
   for (let n = 0; n < windowLen; n++) {
-    const x = samples[offset + n] ?? 0;
+    const x = (samples[offset + n] ?? 0) / scale;
     const w = hann[n] ?? 0;
     const s0 = x * w + coeff * s1 - s2;
     s2 = s1;
     s1 = s0;
   }
   const power = s1 * s1 + s2 * s2 - coeff * s1 * s2;
-  return power > 0 ? power : 0;
+  return power > 0 && Number.isFinite(power) ? power : 0;
 }
 
 function finalizeBandEnergy(
@@ -175,16 +195,23 @@ function finalizeBandEnergy(
   powerSums: Float64Array,
   evaluationCount: number,
   coherentSum: number,
+  scale: number,
 ): BandEnergyDb {
   const out = emptyBands();
-  if (evaluationCount <= 0 || coherentSum <= 0) return out;
+  if (evaluationCount <= 0 || coherentSum <= 0 || !(scale > 0) || !Number.isFinite(scale)) return out;
   const norm = 2 / coherentSum;
   const normSq = norm * norm;
+  const scaleDb = scale === 1 ? 0 : 20 * Math.log10(scale);
   for (let i = 0; i < specs.length; i++) {
     const spec = specs[i];
     if (!spec) continue;
     const avgMagSq = ((powerSums[i] ?? 0) / evaluationCount) * normSq;
-    out[spec.key] = avgMagSq > SILENCE_POWER_FLOOR ? 10 * Math.log10(avgMagSq) : null;
+    if (!(avgMagSq > 0) || !Number.isFinite(avgMagSq)) {
+      out[spec.key] = null;
+      continue;
+    }
+    const db = 10 * Math.log10(avgMagSq) + scaleDb;
+    out[spec.key] = db > SILENCE_DB_FLOOR && Number.isFinite(db) ? db : null;
   }
   return out;
 }
@@ -216,6 +243,7 @@ export function analyzePcmSamples(
   let sumSq = 0;
   let sum = 0;
   let clippedSamples = 0;
+  let overflowed = false;
 
   for (let c = 0; c < channels.length; c++) {
     const ch = channels[c];
@@ -228,13 +256,50 @@ export function analyzePcmSamples(
       const abs = sample < 0 ? -sample : sample;
       if (abs > peakLinear) peakLinear = abs;
       if (abs >= CLIP_THRESHOLD) clippedSamples++;
-      sumSq += sample * sample;
-      sum += sample;
+      if (!overflowed) {
+        const nextSumSq = sumSq + sample * sample;
+        const nextSum = sum + sample;
+        if (!Number.isFinite(nextSumSq) || !Number.isFinite(nextSum)) {
+          overflowed = true;
+        } else {
+          sumSq = nextSumSq;
+          sum = nextSum;
+        }
+      }
     }
   }
 
-  const stats: SampleStats = { peakLinear, sumSq, sum, clippedSamples };
-  const bandEnergyDb = computePlanarBands(channels, sampleFrames, sampleRateHz);
+  const totalSamples = channels.length * sampleFrames;
+  let rmsLinear: number;
+  let dcOffset: number;
+  if (overflowed) {
+    if (!(peakLinear > 0) || !Number.isFinite(peakLinear)) {
+      return fail('invalid-signal', 'Audio signal energy overflowed finite bounds.');
+    }
+    let scaledSumSq = 0;
+    let scaledSum = 0;
+    for (let c = 0; c < channels.length; c++) {
+      const ch = channels[c];
+      if (!ch) continue;
+      for (let f = 0; f < sampleFrames; f++) {
+        const scaled = (ch[f] ?? 0) / peakLinear;
+        scaledSumSq += scaled * scaled;
+        scaledSum += scaled;
+      }
+    }
+    rmsLinear = peakLinear * Math.sqrt(scaledSumSq / totalSamples);
+    dcOffset = peakLinear * (scaledSum / totalSamples);
+    if (!Number.isFinite(rmsLinear) || !Number.isFinite(dcOffset)) {
+      return fail('invalid-signal', 'Audio signal energy overflowed finite bounds.');
+    }
+  } else {
+    rmsLinear = Math.sqrt(sumSq / totalSamples);
+    dcOffset = sum / totalSamples;
+  }
+
+  const stats: SampleStats = { peakLinear, rmsLinear, dcOffset, clippedSamples };
+  const scale = peakLinear > 1 ? peakLinear : 1;
+  const bandEnergyDb = computePlanarBands(channels, sampleFrames, sampleRateHz, scale);
   return ok(buildDiagnostics(sampleRateHz, channels.length, sampleFrames, stats, bandEnergyDb));
 }
 
@@ -242,6 +307,7 @@ function computePlanarBands(
   channels: readonly Float32Array[],
   sampleFrames: number,
   sampleRateHz: number,
+  scale: number,
 ): BandEnergyDb {
   const windowLen = Math.min(WINDOW_FRAMES, sampleFrames);
   if (windowLen < 2) return emptyBands();
@@ -260,12 +326,12 @@ function computePlanarBands(
       for (let b = 0; b < specs.length; b++) {
         const spec = specs[b];
         if (!spec) continue;
-        powerSums[b] = (powerSums[b] ?? 0) + goertzelPower(ch, start, windowLen, hann, spec.coeff);
+        powerSums[b] = (powerSums[b] ?? 0) + goertzelPower(ch, start, windowLen, hann, spec.coeff, scale);
       }
     }
   }
 
-  return finalizeBandEnergy(specs, powerSums, starts.length * channels.length, coherentSum);
+  return finalizeBandEnergy(specs, powerSums, starts.length * channels.length, coherentSum, scale);
 }
 
 function resolveWavEncoding(tag: number, bitsPerSample: number): WavSampleEncoding | null {
@@ -341,10 +407,10 @@ export function analyzeWavBytes(bytes: Uint8Array): Result<SignalDiagnostics, 'u
         }
         let tag = u16le(bytes, body);
         if (tag === 0xfffe) {
-          if (size < 26) {
+          if (size < 40) {
             return fail('corrupt', 'WAVE_FORMAT_EXTENSIBLE fmt chunk is truncated.');
           }
-          tag = u16le(bytes, body + 24);
+          tag = extensibleSubFormatTag(bytes, body + 24);
         }
         const channels = u16le(bytes, body + 2);
         const sampleRateHz = u32le(bytes, body + 4);
@@ -389,6 +455,7 @@ export function analyzeWavBytes(bytes: Uint8Array): Result<SignalDiagnostics, 'u
   let sumSq = 0;
   let sum = 0;
   let clippedSamples = 0;
+  let overflowed = false;
 
   for (let f = 0; f < sampleFrames; f++) {
     const frameOffset = f * blockAlign;
@@ -400,17 +467,53 @@ export function analyzeWavBytes(bytes: Uint8Array): Result<SignalDiagnostics, 'u
       const abs = sample < 0 ? -sample : sample;
       if (abs > peakLinear) peakLinear = abs;
       if (abs >= CLIP_THRESHOLD) clippedSamples++;
-      sumSq += sample * sample;
-      sum += sample;
+      if (!overflowed) {
+        const nextSumSq = sumSq + sample * sample;
+        const nextSum = sum + sample;
+        if (!Number.isFinite(nextSumSq) || !Number.isFinite(nextSum)) {
+          overflowed = true;
+        } else {
+          sumSq = nextSumSq;
+          sum = nextSum;
+        }
+      }
     }
   }
 
-  const stats: SampleStats = { peakLinear, sumSq, sum, clippedSamples };
-  const bandEnergyDb = computeWavBands(view, sampleFrames, fmt);
+  const totalSamples = channels * sampleFrames;
+  let rmsLinear: number;
+  let dcOffset: number;
+  if (overflowed) {
+    if (!(peakLinear > 0) || !Number.isFinite(peakLinear)) {
+      return fail('corrupt', 'WAV signal energy overflowed finite bounds.');
+    }
+    let scaledSumSq = 0;
+    let scaledSum = 0;
+    for (let f = 0; f < sampleFrames; f++) {
+      const frameOffset = f * blockAlign;
+      for (let c = 0; c < channels; c++) {
+        const scaled = readWavSample(view, frameOffset + c * bytesPerSample, encoding) / peakLinear;
+        scaledSumSq += scaled * scaled;
+        scaledSum += scaled;
+      }
+    }
+    rmsLinear = peakLinear * Math.sqrt(scaledSumSq / totalSamples);
+    dcOffset = peakLinear * (scaledSum / totalSamples);
+    if (!Number.isFinite(rmsLinear) || !Number.isFinite(dcOffset)) {
+      return fail('corrupt', 'WAV signal energy overflowed finite bounds.');
+    }
+  } else {
+    rmsLinear = Math.sqrt(sumSq / totalSamples);
+    dcOffset = sum / totalSamples;
+  }
+
+  const stats: SampleStats = { peakLinear, rmsLinear, dcOffset, clippedSamples };
+  const scale = peakLinear > 1 ? peakLinear : 1;
+  const bandEnergyDb = computeWavBands(view, sampleFrames, fmt, scale);
   return ok(buildDiagnostics(sampleRateHz, channels, sampleFrames, stats, bandEnergyDb));
 }
 
-function computeWavBands(view: DataView, sampleFrames: number, fmt: WavFormat): BandEnergyDb {
+function computeWavBands(view: DataView, sampleFrames: number, fmt: WavFormat, scale: number): BandEnergyDb {
   const windowLen = Math.min(WINDOW_FRAMES, sampleFrames);
   if (windowLen < 2) return emptyBands();
   const specs = activeGoertzelBands(fmt.sampleRateHz);
@@ -419,7 +522,7 @@ function computeWavBands(view: DataView, sampleFrames: number, fmt: WavFormat): 
   const starts = buildWindowStarts(sampleFrames, windowLen);
   const { weights: hann, coherentSum } = buildHannWindow(windowLen);
   const powerSums = new Float64Array(specs.length);
-  const scratch = new Float32Array(windowLen);
+  const scratch = new Float64Array(windowLen);
   const { encoding, channels, blockAlign, bytesPerSample } = fmt;
 
   for (let w = 0; w < starts.length; w++) {
@@ -427,15 +530,15 @@ function computeWavBands(view: DataView, sampleFrames: number, fmt: WavFormat): 
     for (let c = 0; c < channels; c++) {
       const chOffset = c * bytesPerSample;
       for (let n = 0; n < windowLen; n++) {
-        scratch[n] = readWavSample(view, (startFrame + n) * blockAlign + chOffset, encoding);
+        scratch[n] = readWavSample(view, (startFrame + n) * blockAlign + chOffset, encoding) / scale;
       }
       for (let b = 0; b < specs.length; b++) {
         const spec = specs[b];
         if (!spec) continue;
-        powerSums[b] = (powerSums[b] ?? 0) + goertzelPower(scratch, 0, windowLen, hann, spec.coeff);
+        powerSums[b] = (powerSums[b] ?? 0) + goertzelPower(scratch, 0, windowLen, hann, spec.coeff, 1);
       }
     }
   }
 
-  return finalizeBandEnergy(specs, powerSums, starts.length * channels, coherentSum);
+  return finalizeBandEnergy(specs, powerSums, starts.length * channels, coherentSum, scale);
 }

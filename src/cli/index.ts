@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, existsSync, openSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -106,9 +106,32 @@ function parseArgs(argv: readonly string[], valueFlags: ReadonlySet<string>): { 
   return { ok: true, value: { positionals, flags, help } };
 }
 
-function readBytes(filePath: string): Uint8Array {
+function assertRegularFileWithinLimit(filePath: string, maxBytes: number): void {
+  const st = statSync(filePath);
+  if (!st.isFile()) {
+    throw new Error('Path is not a regular file.');
+  }
+  if (st.size > maxBytes) {
+    throw new Error(`File size (${st.size} bytes) exceeds limit (${maxBytes} bytes).`);
+  }
+}
+
+function readBytesBounded(filePath: string, maxBytes: number): Uint8Array {
+  assertRegularFileWithinLimit(filePath, maxBytes);
   const buf = readFileSync(filePath);
+  if (buf.byteLength > maxBytes) {
+    throw new Error(`File size (${buf.byteLength} bytes) exceeds limit (${maxBytes} bytes).`);
+  }
   return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+}
+
+function readTextBounded(filePath: string, maxBytes: number): string {
+  assertRegularFileWithinLimit(filePath, maxBytes);
+  const buf = readFileSync(filePath);
+  if (buf.byteLength > maxBytes) {
+    throw new Error(`File size (${buf.byteLength} bytes) exceeds limit (${maxBytes} bytes).`);
+  }
+  return buf.toString('utf8');
 }
 
 function sameResolvedPath(a: string, b: string): boolean {
@@ -117,7 +140,14 @@ function sameResolvedPath(a: string, b: string): boolean {
   if (ra === rb) return true;
   if (existsSync(ra) && existsSync(rb)) {
     try {
-      return realpathSync(ra) === realpathSync(rb);
+      if (realpathSync(ra) === realpathSync(rb)) return true;
+    } catch {
+      /* fall through to stat check */
+    }
+    try {
+      const sa = statSync(ra, { bigint: true });
+      const sb = statSync(rb, { bigint: true });
+      if (sa.dev === sb.dev && sa.ino === sb.ino) return true;
     } catch {
       return false;
     }
@@ -130,7 +160,7 @@ function failCli(message: string, code = 1): never {
   process.exit(code);
 }
 
-async function cmdNormalize(args: readonly string[]): Promise<number> {
+function cmdNormalize(args: readonly string[]): number {
   const parsed = parseArgs(args, new Set());
   if (!parsed.ok) failCli(parsed.message);
   if (parsed.value.help) {
@@ -147,7 +177,7 @@ async function cmdNormalize(args: readonly string[]): Promise<number> {
   return 0;
 }
 
-async function cmdParse(args: readonly string[]): Promise<number> {
+function cmdParse(args: readonly string[]): number {
   const parsed = parseArgs(args, new Set(['--url']));
   if (!parsed.ok) failCli(parsed.message);
   if (parsed.value.help) {
@@ -160,7 +190,7 @@ async function cmdParse(args: readonly string[]): Promise<number> {
   const htmlPath = parsed.value.positionals[0]!;
   let html: string;
   try {
-    html = readFileSync(htmlPath, 'utf8');
+    html = readTextBounded(htmlPath, core.MAX_SOURCE_CHARS * 2);
   } catch (err) {
     failCli(`Could not read HTML file "${htmlPath}": ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -187,7 +217,7 @@ async function cmdInspect(args: readonly string[]): Promise<number> {
   const audioPath = parsed.value.positionals[0]!;
   let bytes: Uint8Array;
   try {
-    bytes = readBytes(audioPath);
+    bytes = readBytesBounded(audioPath, core.MAX_AUDIO_BYTES);
   } catch (err) {
     failCli(`Could not read audio file "${audioPath}": ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -233,7 +263,7 @@ const TAG_FLAGS = new Set([
   '--cover',
 ]);
 
-async function cmdTag(args: readonly string[]): Promise<number> {
+function cmdTag(args: readonly string[]): number {
   const parsed = parseArgs(args, TAG_FLAGS);
   if (!parsed.ok) failCli(parsed.message);
   if (parsed.value.help) {
@@ -254,7 +284,7 @@ async function cmdTag(args: readonly string[]): Promise<number> {
 
   let inputBytes: Uint8Array;
   try {
-    inputBytes = readBytes(audioPath);
+    inputBytes = readBytesBounded(audioPath, core.MAX_AUDIO_BYTES);
   } catch (err) {
     failCli(`Could not read audio file "${audioPath}": ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -264,7 +294,7 @@ async function cmdTag(args: readonly string[]): Promise<number> {
   if (htmlPath !== undefined) {
     let html: string;
     try {
-      html = readFileSync(htmlPath, 'utf8');
+      html = readTextBounded(htmlPath, core.MAX_SOURCE_CHARS * 2);
     } catch (err) {
       failCli(`Could not read HTML file "${htmlPath}": ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -306,7 +336,7 @@ async function cmdTag(args: readonly string[]): Promise<number> {
   let artwork: CoreModule.Artwork | undefined;
   if (coverPath !== undefined) {
     try {
-      artwork = { bytes: readBytes(coverPath) };
+      artwork = { bytes: readBytesBounded(coverPath, core.MAX_ARTWORK_BYTES) };
     } catch (err) {
       failCli(`Could not read cover artwork "${coverPath}": ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -315,10 +345,29 @@ async function cmdTag(args: readonly string[]): Promise<number> {
   const tagged = core.writeTags(inputBytes, meta, artwork);
   if (!tagged.ok) failCli(`${tagged.error}: ${tagged.message}`);
 
+  let hasWriteError = false;
+  let writeError: unknown = null;
+  let fd: number | undefined;
   try {
-    writeFileSync(outPath, tagged.value.bytes);
+    fd = openSync(outPath, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW, 0o666);
+    writeFileSync(fd, tagged.value.bytes);
   } catch (err) {
-    failCli(`Could not write output file "${outPath}": ${err instanceof Error ? err.message : String(err)}`);
+    hasWriteError = true;
+    writeError = err;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch (closeErr) {
+        if (!hasWriteError) {
+          hasWriteError = true;
+          writeError = closeErr;
+        }
+      }
+    }
+  }
+  if (hasWriteError) {
+    failCli(`Could not write output file "${outPath}": ${writeError instanceof Error ? writeError.message : String(writeError)}`);
   }
 
   process.stdout.write(`${JSON.stringify({ outPath: resolve(outPath), ...tagged.value.report }, null, 2)}\n`);

@@ -58,6 +58,12 @@ export function initUrlPanel(opts: { onCleanUrl: (url: string | null) => void })
         r.value.hasPrivateToken ? 'private' : 'blocked',
         `URL is valid.${removed} Automatic retrieval is blocked by design: import the page source in step 2.`,
       );
+    } else {
+      setStatus(
+        urlStatus,
+        'ok',
+        `URL is valid.${removed} Metadata retrieved from an approved route.`,
+      );
     }
   });
 

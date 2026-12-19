@@ -1,7 +1,8 @@
 /// <reference lib="webworker" />
+import { sha256Hex, toOwnedArrayBuffer } from '../io/hash';
 import { analyzeWavBytes, type SignalDiagnostics } from './diagnostics';
+import { inspectAudio } from './probe';
 import type { WorkerRequest, WorkerResponse } from './protocol';
-import { inspectAudio, sha256Hex } from './probe';
 import { readFlacTags, readId3v2, readMp4Tags, writeTags } from './tag';
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
@@ -43,7 +44,7 @@ ctx.onmessage = async (e: MessageEvent<WorkerRequest>) => {
       if (!r.ok) return post({ id: m.id, type: 'tagged', ok: false, error: r.error, message: r.message });
       post({ id: m.id, type: 'progress', stage: 'Computing SHA-256' });
       const sha256 = await sha256Hex(r.value.bytes);
-      const out = r.value.bytes.buffer.slice(r.value.bytes.byteOffset, r.value.bytes.byteOffset + r.value.bytes.byteLength) as ArrayBuffer;
+      const out = toOwnedArrayBuffer(r.value.bytes);
       post({ id: m.id, type: 'tagged', ok: true, bytes: out, report: r.value.report, sha256 }, [out]);
     }
   } catch {

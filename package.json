@@ -3,9 +3,6 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "exports": {
-    ".": "./src/core/index.ts"
-  },
   "description": "Privacy-first static web app: inspect SoundCloud track metadata, show artist-authorized download routes, inspect and tag local audio. No backend.",
   "license": "MIT",
   "scripts": {
@@ -16,7 +13,8 @@
     "typecheck:core": "tsc -p tsconfig.core.json",
     "cli": "node src/cli/index.ts",
     "test": "vitest run",
-    "check:dist": "node scripts/check-dist.mjs"
+    "check:dist": "node scripts/check-dist.mjs",
+    "qa": "node scripts/qa-qc.mjs"
   },
   "devDependencies": {
     "@types/node": "26.6.12",
@@ -25,6 +23,6 @@
     "vitest": "5.1.2"
   },
   "engines": {
-    "node": ">=22.12"
+    "node": ">=22.15"
   }
 }

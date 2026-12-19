@@ -1,8 +1,9 @@
 // Release gate: the Pages bundle must hold no secrets, no stream endpoints, no inline code, and must ship a CSP.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = new URL('../dist/', import.meta.url).pathname;
+const root = fileURLToPath(new URL('../dist/', import.meta.url));
 const FORBIDDEN = [
   [/client_id/i, 'client_id'],
   [/client_secret/i, 'client_secret'],
@@ -25,11 +26,24 @@ function walk(dir) {
 }
 walk(root);
 const html = readFileSync(join(root, 'index.html'), 'utf8');
-if (!/http-equiv="Content-Security-Policy"/.test(html)) problems.push('index.html: no CSP meta tag');
+const cspMatch = html.match(/<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]*)"/i);
+if (!cspMatch) {
+  problems.push('index.html: no CSP meta tag');
+} else {
+  const csp = cspMatch[1];
+  for (const directive of ["default-src 'none'", "script-src 'self'", "object-src 'none'", "base-uri 'none'", "form-action 'none'"]) {
+    if (!csp.includes(directive)) problems.push(`index.html: CSP missing ${directive}`);
+  }
+  if (csp.includes("'unsafe-inline'")) problems.push("index.html: CSP contains 'unsafe-inline'");
+  if (csp.includes("'unsafe-eval'")) problems.push("index.html: CSP contains 'unsafe-eval'");
+  if (/(?:^|[\s;])\*(?:$|[\s;])/.test(csp)) problems.push('index.html: CSP contains standalone wildcard *');
+}
 if (/<script(?![^>]*\ssrc=)[^>]*>/i.test(html)) problems.push('index.html: inline <script>');
 if (/<style[\s>]/i.test(html) || /\sstyle=/i.test(html)) problems.push('index.html: inline style');
 if (/\son[a-z]+=/i.test(html)) problems.push('index.html: inline event handler');
-if (!/\/SoundClouDownloadR\/assets\//.test(html) && !process.env.VITE_BASE) problems.push('index.html: assets are not under the /SoundClouDownloadR/ base path');
+const rawBase = process.env.VITE_BASE || '/SoundClouDownloadR/';
+const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+if (!html.includes(`${base}assets/`)) problems.push(`index.html: assets are not under the ${base} base path`);
 
 if (problems.length) {
   console.error('dist check FAILED:\n- ' + problems.join('\n- '));

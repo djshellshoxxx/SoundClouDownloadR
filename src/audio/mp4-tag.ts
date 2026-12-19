@@ -1,10 +1,12 @@
 import { ascii, concat, u32be, u64be } from './bytes';
 import type { ImageInfo } from './image';
+import { be32, type Box, boxAt, children } from './mp4-box';
+import type { TagMeta } from './tag';
 
 const enc = new TextEncoder();
 const dec = new TextDecoder('utf-8');
 
-const ITUNES_MEAN = 'com.apple.iTunes';
+export const ITUNES_MEAN = 'com.apple.iTunes';
 const DATA_TYPE_UTF8 = 1;
 const DATA_TYPE_JPEG = 13;
 const DATA_TYPE_PNG = 14;
@@ -15,8 +17,6 @@ function fourccBytes(s: string): Uint8Array {
   for (let i = 0; i < 4; i++) out[i] = s.charCodeAt(i) & 0xff;
   return out;
 }
-
-const be32 = (n: number): Uint8Array => Uint8Array.of((n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff);
 
 function writeU32be(b: Uint8Array, i: number, n: number): void {
   b[i] = (n >>> 24) & 0xff;
@@ -36,45 +36,6 @@ function makeBox(type: string, body: Uint8Array): Uint8Array {
   const hi = Math.floor(size64 / 2 ** 32);
   const lo = size64 >>> 0;
   return concat([be32(1), typeBytes, be32(hi), be32(lo), body]);
-}
-
-interface Box {
-  type: string;
-  start: number;
-  header: number;
-  end: number;
-  truncated: boolean;
-}
-
-function boxAt(b: Uint8Array, pos: number, limit: number): Box | null {
-  if (pos < 0 || pos + 8 > limit) return null;
-  let size = u32be(b, pos);
-  const type = ascii(b, pos + 4, 4);
-  let header = 8;
-  if (size === 1) {
-    if (pos + 16 > limit) return null;
-    size = u64be(b, pos + 8);
-    if (!Number.isSafeInteger(size)) return null;
-    header = 16;
-  } else if (size === 0) {
-    size = limit - pos;
-  }
-  if (size < header) return null;
-  const declared = pos + size;
-  return { type, start: pos, header, end: Math.min(declared, limit), truncated: declared > limit };
-}
-
-function children(b: Uint8Array, parent: Box, from = parent.start + parent.header): Box[] {
-  const out: Box[] = [];
-  let pos = from;
-  for (let i = 0; i < 100_000; i++) {
-    const c = boxAt(b, pos, parent.end);
-    if (!c) break;
-    out.push(c);
-    if (c.end <= pos) break;
-    pos = c.end;
-  }
-  return out;
 }
 
 function metaChildrenStart(b: Uint8Array, meta: Box): number {
@@ -163,7 +124,7 @@ export function readMp4Tags(bytes: Uint8Array): Mp4Tags | null {
   }
 }
 
-const MP4_ATOM_MAP = [
+export const MP4_ATOM_MAP = [
   ['title', '\xa9nam'],
   ['artist', '\xa9ART'],
   ['albumArtist', 'aART'],
@@ -172,14 +133,14 @@ const MP4_ATOM_MAP = [
   ['date', '\xa9day'],
   ['description', '\xa9cmt'],
   ['copyright', 'cprt'],
-] as const;
+] as const satisfies readonly (readonly [keyof TagMeta, string])[];
 
-const MP4_FREEFORM_MAP = [
+export const MP4_FREEFORM_MAP = [
   ['description', 'DESCRIPTION'],
   ['soundcloudTrackId', 'SOUNDCLOUD_TRACK_ID'],
   ['artistUrl', 'SOUNDCLOUD_ARTIST_URL'],
   ['trackUrl', 'SOUNDCLOUD_TRACK_URL'],
-] as const;
+] as const satisfies readonly (readonly [keyof TagMeta, string])[];
 
 function makeTextAtom(type: string, value: string): Uint8Array {
   const data = makeBox('data', concat([be32(DATA_TYPE_UTF8), be32(0), enc.encode(value)]));
@@ -268,7 +229,7 @@ function adjustChunkOffsets(buf: Uint8Array, oldMoovStart: number, oldMoovEnd: n
  */
 export function writeMp4Tags(
   bytes: Uint8Array,
-  clean: Partial<Record<string, string>>,
+  clean: Partial<Record<keyof TagMeta, string>>,
   art: { bytes: Uint8Array; info: ImageInfo } | null,
   warnings: string[],
 ): Uint8Array {

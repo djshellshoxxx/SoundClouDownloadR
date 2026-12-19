@@ -6,6 +6,7 @@
     <meta name="referrer" content="no-referrer" />
     <meta name="color-scheme" content="light dark" />
     <!--CSP-->
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <title>SoundClouDownloadR: inspect SoundCloud track info, locally</title>
     <meta name="description" content="Privacy-first, static, browser-local utility to inspect SoundCloud track metadata, find artist-authorized downloads and tag audio files you already have." />
   </head>
@@ -24,7 +25,7 @@
         <h2 id="h-url">1. Track URL</h2>
         <form id="url-form" novalidate>
           <label for="url-input">SoundCloud track URL</label>
-          <input id="url-input" name="url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="2200" aria-describedby="url-help url-status" placeholder="https://soundcloud.com/artist/track" />
+          <input id="url-input" name="url" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="2048" aria-describedby="url-help url-status" placeholder="https://soundcloud.com/artist/track" />
           <p id="url-help" class="small">Tracking parameters (<code>si</code>, <code>utm_*</code>, <code>fbclid</code>, <code>gclid</code>) are removed. Private-access tokens are kept so the link still works.</p>
           <div class="row">
             <button type="submit" id="analyze">Analyze</button>

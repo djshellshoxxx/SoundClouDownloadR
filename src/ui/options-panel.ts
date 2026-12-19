@@ -1,6 +1,6 @@
 import { fetchAuthorizedMedia } from '../adapters/media-fetch';
-import { suggestFilename } from '../audio/filename';
-import { inspectAudio } from '../audio/probe';
+import { sanitizeFilenameStem, suggestFilename } from '../audio/filename';
+import { inspectAudio, type AudioReport } from '../audio/probe';
 import { fail, ok } from '../model/result';
 import type { TrackRecord } from '../model/track';
 import { estimateSizeMB, rankComparableFormats } from '../quality/compare';
@@ -31,15 +31,13 @@ function safeFetchedFilename(url: string, track: TrackRecord | null, ext: string
   try {
     const pathname = new URL(url).pathname;
     const rawSeg = pathname.split('/').filter(Boolean).pop() ?? '';
-    const decoded = decodeURIComponent(rawSeg);
-    const cleaned = decoded
-      .replace(/[\\/:*?"<>|\u0000-\u001f\u007f-\u009f]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .replace(/^[. ]+|[. ]+$/g, '');
-    if (cleaned && /\.[a-z0-9]{1,5}$/i.test(cleaned)) {
-      const stem = cleaned.slice(0, 120);
-      return stem;
+    if (rawSeg) {
+      const decoded = decodeURIComponent(rawSeg);
+      const withoutExt = decoded.replace(/\.[a-z0-9]{1,5}$/i, '');
+      if (withoutExt.trim() !== '') {
+        const stem = sanitizeFilenameStem(withoutExt, 120);
+        if (stem) return `${stem}.${safeExt}`;
+      }
     }
   } catch {
     /* fall through to suggested filename */
@@ -76,6 +74,7 @@ export function initOptionsPanel(opts: {
   const section = $('options-section');
   const body = $('options-body');
   let activeController: AbortController | null = null;
+  let renderGen = 0;
   let stateBadgeEl: HTMLElement | null = null;
   let stateReasonEl: HTMLElement | null = null;
 
@@ -94,6 +93,7 @@ export function initOptionsPanel(opts: {
   }
 
   function render(t: TrackRecord | null, eligibility: EligibilitySnapshot): void {
+    renderGen++;
     abortActiveFetch();
     clear(body);
     stateBadgeEl = null;
@@ -122,7 +122,7 @@ export function initOptionsPanel(opts: {
       const ul = h('ul');
       for (const d of rights.downloads) {
         const linkEl = externalLink(d.destinationUrl, d.title);
-        if (d.source === 'official') {
+        if (d.source === 'official' && linkEl instanceof HTMLAnchorElement) {
           linkEl.addEventListener('click', () => {
             opts.onStateEvent({ type: 'open-official-site' });
           });
@@ -146,34 +146,48 @@ export function initOptionsPanel(opts: {
           const fetchStatus = h('p', { class: 'small', role: 'status', 'aria-live': 'polite' });
 
           cancelBtn.addEventListener('click', () => {
+            cancelBtn.disabled = true;
             abortActiveFetch();
           });
 
           fetchBtn.addEventListener('click', async () => {
             abortActiveFetch();
+            const gen = renderGen;
             const ctl = new AbortController();
             activeController = ctl;
             fetchBtn.disabled = true;
             cancelBtn.disabled = false;
             setStatus(fetchStatus, 'loading', 'Requesting authorized file directly (no proxy, redirects blocked)…');
 
+            const validated: { report: AudioReport | null } = { report: null };
             try {
               const res = await fetchAuthorizedMedia(d.destinationUrl, {
                 signal: ctl.signal,
                 validateBytes: (bytes) => {
                   const probed = inspectAudio(bytes);
-                  return probed.ok ? ok(probed.value) : fail('validation-failed', probed.message);
+                  if (probed.ok) {
+                    validated.report = probed.value;
+                    return ok(probed.value);
+                  }
+                  return fail('validation-failed', probed.message);
                 },
               });
 
-              if (activeController !== ctl) return;
+              if (gen !== renderGen) return;
+              if (activeController !== null && activeController !== ctl) return;
               activeController = null;
               fetchBtn.disabled = false;
               cancelBtn.disabled = true;
 
               if (!res.ok) {
-                if (res.error === 'aborted' && res.message === 'Fetch was aborted.') {
-                  setStatus(fetchStatus, 'ready', 'Fetch cancelled. Nothing was saved or sent anywhere.');
+                if (res.error === 'aborted') {
+                  if (ctl.signal.aborted) {
+                    setStatus(fetchStatus, 'ready', 'Fetch cancelled.');
+                  } else {
+                    const fallback = `${res.message} No proxy is used. Open the link above, download the file yourself, and choose it in step 5.`;
+                    setStatus(fetchStatus, 'blocked', fallback);
+                    opts.onStateEvent({ type: 'cors-fetch-blocked', reason: res.message });
+                  }
                   return;
                 }
                 const fallback = `${res.message} No proxy is used. Open the link above, download the file yourself, and choose it in step 5.`;
@@ -182,8 +196,11 @@ export function initOptionsPanel(opts: {
                 return;
               }
 
-              const probed = inspectAudio(res.value.bytes);
-              const container = probed.ok ? probed.value.container : 'bin';
+              const report = validated.report ?? (() => {
+                const probed = inspectAudio(res.value.bytes);
+                return probed.ok ? probed.value : null;
+              })();
+              const container = report ? report.container : 'bin';
               const ext = container === 'mp4' ? 'm4a' : container;
               const filename = safeFetchedFilename(res.value.finalUrl, t, ext);
               const mime = mimeForContainer(container, res.value.mime);
@@ -197,7 +214,8 @@ export function initOptionsPanel(opts: {
               opts.onStateEvent({ type: 'cors-fetch-ok' });
               opts.onAuthorizedFileLoaded(file, res.value.sha256);
             } catch {
-              if (activeController !== ctl) return;
+              if (gen !== renderGen) return;
+              if (activeController !== null && activeController !== ctl) return;
               activeController = null;
               fetchBtn.disabled = false;
               cancelBtn.disabled = true;
@@ -259,7 +277,7 @@ export function initOptionsPanel(opts: {
         );
       }
       table.append(tb);
-      body.append(table, h('p', { class: 'small' }, g.note));
+      body.append(h('div', { class: 'table-wrap' }, table), h('p', { class: 'small' }, g.note));
     }
   }
 

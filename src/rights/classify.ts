@@ -1,5 +1,5 @@
 import type { Download, Stream, TrackRecord } from '../model/track';
-import { isKnownShortenerHost } from '../url/normalize';
+import { isKnownShortenerHost, isSoundCloudHost } from '../url/normalize';
 
 /** Metadata-time eligibility states (docs/SPECIFICATION.md §6). Runtime states are tracked by the UI. */
 export type DownloadState = 'not-advertised' | 'link-offered' | 'requires-official-site';
@@ -75,8 +75,4 @@ function hostOf(url: string): string {
   } catch {
     return '';
   }
-}
-
-function isSoundCloudHost(host: string): boolean {
-  return host === 'soundcloud.com' || host.endsWith('.soundcloud.com');
 }

@@ -40,8 +40,28 @@ export const SHORTENER_HOSTS: ReadonlySet<string> = new Set([
   'shorturl.at',
 ]);
 
+export function normalizeHostname(hostname: string): string {
+  return hostname.toLowerCase().replace(/\.+$/, '');
+}
+
+export function isSoundCloudHost(hostname: string): boolean {
+  const h = normalizeHostname(hostname);
+  return h === 'soundcloud.com' || h.endsWith('.soundcloud.com');
+}
+
+export function isSndcdnHost(hostname: string): boolean {
+  const h = normalizeHostname(hostname);
+  return h === 'sndcdn.com' || h.endsWith('.sndcdn.com');
+}
+
 export function isKnownShortenerHost(hostname: string): boolean {
-  return SHORTENER_HOSTS.has(hostname.toLowerCase());
+  const h = normalizeHostname(hostname);
+  if (h === '') return false;
+  if (SHORTENER_HOSTS.has(h)) return true;
+  for (const s of SHORTENER_HOSTS) {
+    if (h.endsWith(`.${s}`)) return true;
+  }
+  return false;
 }
 
 /** Known tracking params. Everything else is preserved (it may be needed for private access). */
@@ -82,7 +102,6 @@ function safeSegment(raw: string): boolean {
     return false;
   }
   if (decoded === '.' || decoded === '..' || decoded === '') return false;
-  // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u001f\u007f/\\]/.test(decoded)) return false;
   if (/^\.+$/.test(raw)) return false;
   return true;
@@ -143,7 +162,7 @@ export function normalizeTrackUrl(input: string): Result<NormalizedTrackUrl, Url
   const removedParams: string[] = [];
   const kept: string[] = [];
   let queryPrivate = false;
-  const rawQuery = u.search.startsWith('?') ? u.search.slice(1) : '';
+  const rawQuery = u.search.replace(/^\?+/, '');
   if (rawQuery !== '') {
     for (const pair of rawQuery.split('&')) {
       if (pair === '') continue;

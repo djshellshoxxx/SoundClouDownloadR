@@ -143,7 +143,17 @@ interface FixtureDef {
   durationTolSec: number;
 }
 
-describe('reference probe & tag verification against ffmpeg, ffprobe, and mediainfo', () => {
+function toolAvailable(bin: string, arg = '-version'): boolean {
+  try {
+    execFileSync(bin, [arg], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+const hasMediaTools = toolAvailable('ffmpeg') && toolAvailable('ffprobe') && toolAvailable('mediainfo', '--Version');
+
+describe.skipIf(!hasMediaTools)('reference probe & tag verification against ffmpeg, ffprobe, and mediainfo', () => {
   let dir = '';
   let pngBytes: Uint8Array;
   let jpgBytes: Uint8Array;

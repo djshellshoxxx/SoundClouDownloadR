@@ -16,10 +16,19 @@ export interface ExportInspection {
 export function publicUrl(url: string): string {
   try {
     const u = new URL(url);
-    const segs = u.pathname.split('/').filter(Boolean);
-    if (segs.length === 3 && isPrivatePathSegment(segs[2] ?? '')) segs.pop();
+    let segs = u.pathname.split('/').filter(Boolean);
+    if (segs.length >= 3) {
+      const rawSeg2 = segs[2] ?? '';
+      let decodedSeg2 = rawSeg2;
+      try {
+        decodedSeg2 = decodeURIComponent(rawSeg2);
+      } catch {
+        /* keep raw segment */
+      }
+      if (isPrivatePathSegment(decodedSeg2)) segs = segs.slice(0, 2);
+    }
     const kept = u.search
-      .replace(/^\?/, '')
+      .replace(/^\?+/, '')
       .split('&')
       .filter((p) => {
         if (p === '') return false;
@@ -39,13 +48,19 @@ export function publicUrl(url: string): string {
 }
 
 const f = <T>(x: Field<T>): Field<T> => ({ value: x.value, source: x.source, status: x.status });
+function publicUrlField(x: Field<string>): Field<string> {
+  if (x.value === null) return f(x);
+  const cleaned = publicUrl(x.value);
+  if (cleaned === '') return { value: null, source: x.source, status: 'unknown' };
+  return { value: cleaned, source: x.source, status: x.status };
+}
 const stream = (s: Stream): Stream => ({
   kind: 'stream', protocol: s.protocol, mime: s.mime, preset: s.preset, codec: s.codec, bitrateKbps: s.bitrateKbps,
   bitrateBasis: s.bitrateBasis, quality: s.quality, adaptive: s.adaptive, snipped: s.snipped, downloadable: false,
 });
 const download = (d: Download): Download => ({
   kind: 'authorized-download', title: d.title, ...(d.format !== undefined ? { format: d.format } : {}), source: d.source,
-  destinationUrl: publicUrl(d.destinationUrl) || d.destinationUrl, isLocallyFetchable: d.isLocallyFetchable,
+  destinationUrl: publicUrl(d.destinationUrl), isLocallyFetchable: d.isLocallyFetchable,
 });
 function allowlistInspection(raw: ExportInspection): ExportInspection {
   const out: ExportInspection = {};
@@ -79,9 +94,9 @@ export function exportMetadata(
       title: f(track.title),
       description: f(track.description),
       uploader: f(track.uploader),
-      uploaderUrl: f(track.uploaderUrl),
+      uploaderUrl: publicUrlField(track.uploaderUrl),
       originalArtist: f(track.originalArtist),
-      artworkUrl: f(track.artworkUrl),
+      artworkUrl: publicUrlField(track.artworkUrl),
       durationMs: f(track.durationMs),
       genre: f(track.genre),
       createdAt: f(track.createdAt),

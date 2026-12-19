@@ -1,6 +1,7 @@
+import { publicUrl } from '../export/json';
 import { fail, ok, type Result } from '../model/result';
 import type { Download, Field, FieldStatus, Stream, TrackRecord } from '../model/track';
-import { normalizeTrackUrl } from '../url/normalize';
+import { isSndcdnHost, isSoundCloudHost, normalizeTrackUrl } from '../url/normalize';
 
 /** Imported pages are untrusted text. 5 MiB covers real pages with headroom. */
 export const MAX_SOURCE_CHARS = 5 * 1024 * 1024;
@@ -63,7 +64,7 @@ export function parseImportedSource(text: string, opts: { userUrl?: string } = {
   const canon = normalizeTrackUrl(permalink);
   if (!canon.ok) return fail('unrecognized-format', 'The track link in the page is not a supported track URL.');
   // Public canonical URL only: private share tokens are never copied into the record.
-  const canonicalUrl = canon.value.url.split('?')[0] ?? canon.value.url;
+  const canonicalUrl = publicUrl(canon.value.url);
 
   const warnings: string[] = [];
   if (opts.userUrl) {
@@ -101,7 +102,7 @@ export function parseImportedSource(text: string, opts: { userUrl?: string } = {
     title: field(cleanText(sound['title'], 1000)),
     description: field(cleanText(sound['description'], 20000)),
     uploader: field(cleanText(user?.['username'], 200)),
-    uploaderUrl: field(soundcloudUrl(user?.['permalink_url'])),
+    uploaderUrl: field(soundcloudUrl(user?.['permalink_url'], true)),
     originalArtist: field(cleanText(publisher?.['artist'], 200)),
     artworkUrl: field(sndcdnUrl(sound['artwork_url'])),
     durationMs: field(durationMs(sound['full_duration']) ?? durationMs(sound['duration'])),
@@ -212,16 +213,21 @@ function parseUrl(v: unknown): URL | null {
   }
 }
 
-function soundcloudUrl(v: unknown): string | null {
+function soundcloudUrl(v: unknown, stripQuery = false): string | null {
   const u = parseUrl(v);
-  if (!u || !['soundcloud.com', 'www.soundcloud.com', 'm.soundcloud.com'].includes(u.hostname)) return null;
+  if (!u) return null;
+  const host = u.hostname.toLowerCase();
+  if (!isSoundCloudHost(host) || !['soundcloud.com', 'www.soundcloud.com', 'm.soundcloud.com'].includes(host)) {
+    return null;
+  }
+  if (stripQuery) u.search = '';
   u.hash = '';
   return u.href;
 }
 
 function sndcdnUrl(v: unknown): string | null {
   const u = parseUrl(v);
-  if (!u || !(u.hostname === 'sndcdn.com' || u.hostname.endsWith('.sndcdn.com'))) return null;
+  if (!u || !isSndcdnHost(u.hostname)) return null;
   return u.href;
 }
 

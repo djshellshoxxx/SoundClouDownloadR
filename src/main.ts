@@ -52,6 +52,7 @@ initSourcePanel({
     eligibility = transitionEligibility(eligibility, { type: 'metadata-loaded', initial: rights.state });
     trackPanel.render(nextTrack);
     optionsPanel.render(nextTrack, eligibility);
+    audioPanel.resetArtwork();
     audioPanel.refreshTagForm();
   },
 });

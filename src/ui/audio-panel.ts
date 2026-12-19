@@ -9,10 +9,12 @@ import type { ExportInspection } from '../export/json';
 import { readResponseBytesBounded } from '../io/stream';
 import type { TrackRecord } from '../model/track';
 import type { EligibilityEvent } from '../rights/state-machine';
+import { isSndcdnHost } from '../url/normalize';
 import { $, clear, formatBytes, formatDuration, h, safeHttpsHref, saveBlob } from './dom';
 import { setStatus } from './status';
 
 const MAX_DECODE_BYTES = 50 * 1024 * 1024;
+const MAX_DECODED_SAMPLES = 120_000_000;
 
 function row(label: string, value: string): HTMLElement {
   return h('tr', {}, h('th', { scope: 'row' }, label), h('td', {}, value));
@@ -20,6 +22,16 @@ function row(label: string, value: string): HTMLElement {
 
 function fmtDb(v: number | null): string {
   return v === null ? 'silence / below floor' : `${v.toFixed(2)} dBFS`;
+}
+
+function safeSndcdnHref(url: string | null | undefined): string | null {
+  const href = safeHttpsHref(url);
+  if (!href) return null;
+  try {
+    return isSndcdnHost(new URL(href).hostname) ? href : null;
+  } catch {
+    return null;
+  }
 }
 
 function renderDiagnosticsTable(diag: SignalDiagnostics, caption: string): HTMLElement {
@@ -39,7 +51,7 @@ function renderDiagnosticsTable(diag: SignalDiagnostics, caption: string): HTMLE
     row('Analyzed frames / rate', `${diag.sampleFrames.toLocaleString()} frames @ ${diag.sampleRateHz} Hz (${diag.channels} ch)`),
   );
   table.append(tb);
-  return h('div', {}, table, h('p', { class: 'small' }, diag.disclaimer));
+  return h('div', {}, h('div', { class: 'table-wrap' }, table), h('p', { class: 'small' }, diag.disclaimer));
 }
 
 function describeMp4Tags(mp4: NonNullable<Extract<WorkerResponse, { type: 'inspected'; ok: true }>['mp4']>): string {
@@ -59,6 +71,7 @@ export function initAudioPanel(opts: {
 }): {
   refreshTagForm(): void;
   loadFile(file: File, note?: string): Promise<void>;
+  resetArtwork(): void;
 } {
   const client = new AudioWorkerClient();
   const audioInput = $<HTMLInputElement>('audio-input');
@@ -78,13 +91,42 @@ export function initAudioPanel(opts: {
   let audioReport: AudioReport | null = null;
   let userArtwork: { bytes: ArrayBuffer; label: string } | null = null;
   let output: { bytes: ArrayBuffer; filename: string } | null = null;
+  let isBusy = false;
+  let inspectGen = 0;
+  let tagGen = 0;
+  let artGen = 0;
+  let diagGen = 0;
+  let artController: AbortController | null = null;
+  let activeAudioCtx: AudioContext | null = null;
+
+  function closeActiveAudioCtx(): void {
+    if (activeAudioCtx) {
+      const ctx = activeAudioCtx;
+      activeAudioCtx = null;
+      void ctx.close().catch(() => {});
+    }
+  }
 
   function busy(on: boolean, text = ''): void {
+    isBusy = on;
     progress.hidden = !on;
     cancelBtn.disabled = !on;
     writeTagsBtn.disabled = on;
     audioInput.disabled = on;
     if (on) setStatus(audioStatus, 'loading', text);
+  }
+
+  function resetArtwork(): void {
+    artGen++;
+    if (artController) {
+      artController.abort();
+      artController = null;
+    }
+    fetchArt.disabled = false;
+    userArtwork = null;
+    artInput.value = '';
+    artStatus.textContent = '';
+    artStatus.className = 'small';
   }
 
   function refreshTagForm(): void {
@@ -113,6 +155,8 @@ export function initAudioPanel(opts: {
   }
 
   cancelBtn.addEventListener('click', () => {
+    inspectGen++;
+    tagGen++;
     client.cancel();
     busy(false);
     setStatus(audioStatus, 'ready', 'Cancelled. Your file was not changed.');
@@ -131,10 +175,16 @@ export function initAudioPanel(opts: {
     e.preventDefault();
     drop.classList.remove('over');
     const f = e.dataTransfer?.files[0];
-    if (f) void selectAudio(f, true);
+    if (!f) return;
+    if (isBusy) client.cancel();
+    void selectAudio(f, true);
   });
 
   async function selectAudio(f: File, emitSelected: boolean, note?: string): Promise<void> {
+    const myInspectGen = ++inspectGen;
+    tagGen++;
+    diagGen++;
+    closeActiveAudioCtx();
     audioFile = f;
     audioReport = null;
     output = null;
@@ -144,6 +194,7 @@ export function initAudioPanel(opts: {
     if (emitSelected) opts.onStateEvent({ type: 'local-file-selected' });
     refreshTagForm();
     if (f.size > MAX_AUDIO_BYTES) {
+      busy(false);
       const msg = `File is ${formatBytes(f.size)}. The limit is ${formatBytes(MAX_AUDIO_BYTES)}.`;
       setStatus(audioStatus, 'invalid', msg);
       opts.onStateEvent({ type: 'audio-inspected', ok: false, reason: msg });
@@ -152,15 +203,15 @@ export function initAudioPanel(opts: {
     busy(true, note ? `${note} Starting inspection…` : 'Starting…');
     try {
       const bytes = await f.arrayBuffer();
-      if (audioFile !== f) return;
-      const res = await client.run({ type: 'inspect', bytes }, [bytes], (s) =>
-        setStatus(audioStatus, 'loading', `${s}…`),
-      );
-      if (audioFile !== f) return;
+      if (myInspectGen !== inspectGen || audioFile !== f) return;
+      const res = await client.run({ type: 'inspect', bytes }, [bytes], (s) => {
+        if (myInspectGen === inspectGen) setStatus(audioStatus, 'loading', `${s}…`);
+      });
+      if (myInspectGen !== inspectGen || audioFile !== f) return;
       busy(false);
-      renderInspect(f, res, note);
+      renderInspect(f, res, myInspectGen, note);
     } catch (e) {
-      if (audioFile !== f) return;
+      if (myInspectGen !== inspectGen || audioFile !== f) return;
       busy(false);
       const msg = e instanceof Error ? e.message : 'Inspection failed.';
       setStatus(audioStatus, 'error', msg);
@@ -168,7 +219,7 @@ export function initAudioPanel(opts: {
     }
   }
 
-  function renderInspect(f: File, res: WorkerResponse, note?: string): void {
+  function renderInspect(f: File, res: WorkerResponse, myInspectGen: number, note?: string): void {
     if (res.type === 'failed') {
       setStatus(audioStatus, 'error', res.message);
       opts.onStateEvent({ type: 'audio-inspected', ok: false, reason: res.message });
@@ -231,7 +282,7 @@ export function initAudioPanel(opts: {
     if (res.mp4) b.append(row('Existing tags', describeMp4Tags(res.mp4)));
     t.append(b);
     audioReportEl.append(
-      t,
+      h('div', { class: 'table-wrap' }, t),
       h(
         'p',
         { class: 'small' },
@@ -251,6 +302,8 @@ export function initAudioPanel(opts: {
       );
       const diagStatus = h('p', { class: 'small', role: 'status', 'aria-live': 'polite' });
       diagBtn.addEventListener('click', async () => {
+        const myDiagGen = ++diagGen;
+        closeActiveAudioCtx();
         diagBtn.disabled = true;
         clear(diagSlot);
         setStatus(diagStatus, 'loading', 'Decoding audio locally with Web Audio API…');
@@ -261,10 +314,17 @@ export function initAudioPanel(opts: {
           return;
         }
         const ctx = new AudioCtx();
+        activeAudioCtx = ctx;
         try {
           const raw = await f.arrayBuffer();
-          const decoded = await ctx.decodeAudioData(raw.slice(0));
-          if (audioFile !== f) return;
+          if (myDiagGen !== diagGen || myInspectGen !== inspectGen || audioFile !== f) return;
+          const decoded = await ctx.decodeAudioData(raw);
+          if (myDiagGen !== diagGen || myInspectGen !== inspectGen || audioFile !== f) return;
+          if (decoded.length * decoded.numberOfChannels > MAX_DECODED_SAMPLES) {
+            setStatus(diagStatus, 'invalid', 'Decoded audio exceeds the sample limit for local diagnostics.');
+            diagBtn.disabled = false;
+            return;
+          }
           const channels: Float32Array[] = [];
           for (let i = 0; i < decoded.numberOfChannels; i++) {
             channels.push(decoded.getChannelData(i));
@@ -278,10 +338,11 @@ export function initAudioPanel(opts: {
           setStatus(diagStatus, 'ok', 'Waveform diagnostics measured locally.');
           diagSlot.append(renderDiagnosticsTable(diagRes.value, 'Decoded waveform diagnostics (measured locally)'));
         } catch {
-          if (audioFile !== f) return;
+          if (myDiagGen !== diagGen || myInspectGen !== inspectGen || audioFile !== f) return;
           setStatus(diagStatus, 'error', 'Browser could not decode this file for waveform diagnostics.');
           diagBtn.disabled = false;
         } finally {
+          if (activeAudioCtx === ctx) activeAudioCtx = null;
           await ctx.close().catch(() => {});
         }
       });
@@ -291,7 +352,8 @@ export function initAudioPanel(opts: {
     refreshTagForm();
   }
 
-  async function setArtwork(bytes: ArrayBuffer, label: string): Promise<void> {
+  async function setArtwork(bytes: ArrayBuffer, label: string, myArtGen: number): Promise<void> {
+    if (myArtGen !== artGen) return;
     const info = inspectImage(new Uint8Array(bytes));
     if (!info.ok) {
       userArtwork = null;
@@ -307,18 +369,45 @@ export function initAudioPanel(opts: {
   }
 
   artInput.addEventListener('change', async () => {
+    const myArtGen = ++artGen;
+    if (artController) {
+      artController.abort();
+      artController = null;
+    }
+    fetchArt.disabled = false;
     const f = artInput.files?.[0];
     userArtwork = null;
-    if (!f) return;
-    if (f.size > MAX_ARTWORK_BYTES) return setStatus(artStatus, 'invalid', 'Artwork is larger than 5 MiB.');
-    await setArtwork(await f.arrayBuffer(), f.name);
+    if (!f) {
+      artStatus.textContent = '';
+      artStatus.className = 'small';
+      return;
+    }
+    if (f.size > MAX_ARTWORK_BYTES) {
+      setStatus(artStatus, 'invalid', 'Artwork is larger than 5 MiB.');
+      return;
+    }
+    try {
+      const buf = await f.arrayBuffer();
+      await setArtwork(buf, f.name, myArtGen);
+    } catch {
+      if (myArtGen !== artGen) return;
+      userArtwork = null;
+      setStatus(artStatus, 'error', 'Could not read the selected cover image file.');
+    }
   });
 
   fetchArt.addEventListener('click', async () => {
-    const href = safeHttpsHref(opts.getTrack()?.artworkUrl.value);
-    if (!href) return;
-    setStatus(artStatus, 'loading', 'Requesting artwork directly from the image host…');
+    const href = safeSndcdnHref(opts.getTrack()?.artworkUrl.value);
+    if (!href) {
+      setStatus(artStatus, 'blocked', 'Artwork request withheld: host is not an allowed https *.sndcdn.com address.');
+      return;
+    }
+    const myArtGen = ++artGen;
+    if (artController) artController.abort();
     const ctl = new AbortController();
+    artController = ctl;
+    fetchArt.disabled = true;
+    setStatus(artStatus, 'loading', 'Requesting artwork directly from the image host…');
     const timer = setTimeout(() => ctl.abort(), 15_000);
     try {
       const res = await fetch(href, {
@@ -337,9 +426,11 @@ export function initAudioPanel(opts: {
         throw new Error(`HTTP ${res.status}`);
       }
       const bytes = await readResponseBytesBounded(res, MAX_ARTWORK_BYTES, ctl.signal);
+      if (myArtGen !== artGen) return;
       const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-      await setArtwork(buf, 'Fetched artwork');
+      await setArtwork(buf, 'Fetched artwork', myArtGen);
     } catch (e) {
+      if (myArtGen !== artGen) return;
       if (e instanceof RangeError) {
         setStatus(artStatus, 'invalid', 'Artwork exceeded the 5 MiB limit.');
       } else {
@@ -351,30 +442,47 @@ export function initAudioPanel(opts: {
       }
     } finally {
       clearTimeout(timer);
+      if (artController === ctl) artController = null;
+      if (myArtGen === artGen) fetchArt.disabled = false;
     }
   });
 
   tagForm.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const track = opts.getTrack();
-    if (!track || !audioFile || !audioReport) return;
+    const fileSnapshot = audioFile;
+    if (!track || !fileSnapshot || !audioReport) return;
+    const myInspectGen = inspectGen;
+    const myTagGen = ++tagGen;
     const fd = new FormData(tagForm);
-    const sel = Object.fromEntries(
-      ['title', 'artist', 'genre', 'description', 'urls', 'date', 'copyright', 'trackId'].map((k) => [k, fd.has(k)]),
-    ) as unknown as TagSelection;
+    const sel: TagSelection = {
+      title: fd.has('title'),
+      artist: fd.has('artist'),
+      genre: fd.has('genre'),
+      description: fd.has('description'),
+      urls: fd.has('urls'),
+      date: fd.has('date'),
+      copyright: fd.has('copyright'),
+      trackId: fd.has('trackId'),
+    };
     const { meta, artistFallback, notes } = buildTagMeta(track, sel);
     if (Object.keys(meta).length === 0 && !userArtwork) {
       setStatus(audioStatus, 'invalid', 'Select at least one field or a cover image.');
       return;
     }
+    const artSnapshot = userArtwork ? userArtwork.bytes : null;
     clear(tagResultEl);
     output = null;
     busy(true, 'Starting…');
     try {
-      const bytes = await audioFile.arrayBuffer();
-      const art = userArtwork ? userArtwork.bytes.slice(0) : undefined;
+      const bytes = await fileSnapshot.arrayBuffer();
+      if (myTagGen !== tagGen || myInspectGen !== inspectGen || audioFile !== fileSnapshot) return;
+      const art = artSnapshot ? artSnapshot.slice(0) : undefined;
       const req = art ? { type: 'tag' as const, bytes, meta, artwork: art } : { type: 'tag' as const, bytes, meta };
-      const res = await client.run(req, art ? [bytes, art] : [bytes], (s) => setStatus(audioStatus, 'loading', `${s}…`));
+      const res = await client.run(req, art ? [bytes, art] : [bytes], (s) => {
+        if (myTagGen === tagGen && myInspectGen === inspectGen) setStatus(audioStatus, 'loading', `${s}…`);
+      });
+      if (myTagGen !== tagGen || myInspectGen !== inspectGen || audioFile !== fileSnapshot) return;
       busy(false);
       if (res.type === 'failed') return setStatus(audioStatus, 'error', res.message);
       if (res.type !== 'tagged') return;
@@ -415,6 +523,7 @@ export function initAudioPanel(opts: {
         h('div', { class: 'row' }, save),
       );
     } catch (e) {
+      if (myTagGen !== tagGen || myInspectGen !== inspectGen || audioFile !== fileSnapshot) return;
       busy(false);
       setStatus(audioStatus, 'error', e instanceof Error ? e.message : 'Writing tags failed.');
     }
@@ -424,5 +533,5 @@ export function initAudioPanel(opts: {
     await selectAudio(file, !note, note);
   }
 
-  return { refreshTagForm, loadFile };
+  return { refreshTagForm, loadFile, resetArtwork };
 }

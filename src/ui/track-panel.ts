@@ -1,6 +1,7 @@
 import { suggestFilename } from '../audio/filename';
 import { exportMetadata, type ExportInspection } from '../export/json';
 import type { TrackRecord } from '../model/track';
+import { isSndcdnHost } from '../url/normalize';
 import { $, clear, externalLink, formatDuration, h, safeHttpsHref, saveBlob } from './dom';
 
 function statusBadge(status: string): HTMLElement {
@@ -12,8 +13,7 @@ function safeSndcdnHref(url: string | null | undefined): string | null {
   const href = safeHttpsHref(url);
   if (!href) return null;
   try {
-    const host = new URL(href).hostname.toLowerCase();
-    return host === 'sndcdn.com' || host.endsWith('.sndcdn.com') ? href : null;
+    return isSndcdnHost(new URL(href).hostname) ? href : null;
   } catch {
     return null;
   }
@@ -21,15 +21,17 @@ function safeSndcdnHref(url: string | null | undefined): string | null {
 
 export function initTrackPanel(opts: {
   getInspection: () => ExportInspection | undefined;
-  onExported?: () => void;
 }): { render(track: TrackRecord): void } {
   let currentTrack: TrackRecord | null = null;
   const section = $('track-section');
   const body = $('track-body');
+  const exportBtn = $('export-json');
+  const exportNote = h('p', { class: 'small', role: 'status', 'aria-live': 'polite' });
+  exportBtn.parentElement?.after(exportNote);
 
-  $('export-json').addEventListener('click', () => {
+  exportBtn.addEventListener('click', () => {
     if (!currentTrack) return;
-    const { filename } = suggestFilename(
+    const { filename, artistFallback } = suggestFilename(
       {
         artist: currentTrack.originalArtist.value,
         uploader: currentTrack.uploader.value,
@@ -39,12 +41,15 @@ export function initTrackPanel(opts: {
     );
     const inspection = opts.getInspection();
     saveBlob(exportMetadata(currentTrack, inspection ? { inspection } : {}), filename, 'application/json');
-    opts.onExported?.();
+    exportNote.textContent = artistFallback
+      ? `Exported ${filename}. Note: no original artist was named on the page, so the uploader name was used.`
+      : `Exported ${filename}.`;
   });
 
   function render(t: TrackRecord): void {
     currentTrack = t;
     section.hidden = false;
+    exportNote.textContent = '';
     clear(body);
     const dl = h('dl', { class: 'fields' });
     const add = (label: string, content: Node | string | null, status: string) => {

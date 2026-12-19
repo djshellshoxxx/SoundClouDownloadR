@@ -15,6 +15,7 @@
     "src/adapters",
     "src/io",
     "src/audio/bytes.ts",
+    "src/audio/mp4-box.ts",
     "src/audio/probe.ts",
     "src/audio/tag.ts",
     "src/audio/mp4-tag.ts",

@@ -1,5 +1,8 @@
 import { fail, ok, type Result } from '../model/result';
 import { ascii, id3v2Length, u16be, u16le, u32be, u32le, u64be, u8 } from './bytes';
+import { type Box, boxAt, child, children } from './mp4-box';
+
+export { sha256Hex } from '../io/hash';
 
 /** Hostile-input bound. The whole file is held in memory, so keep it modest. */
 export const MAX_AUDIO_BYTES = 200 * 1024 * 1024;
@@ -27,15 +30,6 @@ export interface AudioReport {
   /** All non-empty mdat payload ranges when an MP4 contains multiple mdat boxes. */
   payloadRanges?: { start: number; end: number }[];
   notes: string[];
-}
-
-export async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  const input =
-    bytes.buffer instanceof ArrayBuffer && bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
-      ? bytes.buffer
-      : bytes.slice().buffer;
-  const d = await crypto.subtle.digest('SHA-256', input);
-  return [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, '0')).join('');
 }
 
 /** Inspect an audio file from its bytes only. Never throws; malformed input yields an error result. */
@@ -103,6 +97,18 @@ function probeFlac(bytes: Uint8Array, flacStart: number): Result<AudioReport, Pr
 
 // ---- WAV --------------------------------------------------------------------------------------
 
+const WAV_GUID_TAIL = [0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71] as const;
+
+function extensibleSubFormatTag(bytes: Uint8Array, guidOffset: number): number {
+  const tag = u16le(bytes, guidOffset);
+  if (tag !== 1 && tag !== 3) return 0;
+  if (u16le(bytes, guidOffset + 2) !== 0) return 0;
+  for (let i = 0; i < WAV_GUID_TAIL.length; i++) {
+    if (u8(bytes, guidOffset + 4 + i) !== WAV_GUID_TAIL[i]) return 0;
+  }
+  return tag;
+}
+
 function probeWav(bytes: Uint8Array): Result<AudioReport, ProbeError> {
   let pos = 12;
   let fmt: { tag: number; ch: number; sr: number; byteRate: number; blockAlign: number; bits: number } | null = null;
@@ -115,7 +121,11 @@ function probeWav(bytes: Uint8Array): Result<AudioReport, ProbeError> {
     if (id === 'fmt ') {
       if (size < 16 || body + size > bytes.length) return fail('corrupt', 'WAV fmt chunk is truncated.');
       let tag = u16le(bytes, body);
-      if (tag === 0xfffe && size >= 26) tag = u16le(bytes, body + 24);
+      if (tag === 0xfffe) {
+        if (size < 40) return fail('corrupt', 'WAVE_FORMAT_EXTENSIBLE fmt chunk is truncated.');
+        tag = extensibleSubFormatTag(bytes, body + 24);
+        if (tag === 0) return fail('unsupported', 'Unsupported WAVE_FORMAT_EXTENSIBLE SubFormat GUID.');
+      }
       fmt = { tag, ch: u16le(bytes, body + 2), sr: u32le(bytes, body + 4), byteRate: u32le(bytes, body + 8), blockAlign: u16le(bytes, body + 12), bits: u16le(bytes, body + 14) };
       if (data) break;
     } else if (id === 'data') {
@@ -218,7 +228,7 @@ function findMp3Start(b: Uint8Array, from: number, end: number): number {
       pos += h.frameLen;
       n++;
     }
-    if (n >= 3 || (n >= 1 && pos === end)) return i;
+    if (n >= 3 || (pos === end && (n >= 2 || (n === 1 && from === 0 && b.length <= 2048)))) return i;
   }
   return -1;
 }
@@ -293,36 +303,13 @@ function probeMp3(b: Uint8Array, from: number): AudioReport | null {
 
 // ---- MP4 / M4A --------------------------------------------------------------------------------
 
-interface Box { type: string; start: number; header: number; end: number; truncated: boolean }
-
-function boxAt(b: Uint8Array, pos: number, limit: number): Box | null {
-  if (pos + 8 > limit) return null;
-  let size = u32be(b, pos);
-  const type = ascii(b, pos + 4, 4);
-  let header = 8;
-  if (size === 1) {
-    if (pos + 16 > limit) return null;
-    size = u64be(b, pos + 8);
-    header = 16;
-  } else if (size === 0) size = limit - pos;
-  if (size < header) return null;
-  const declared = pos + size;
-  return { type, start: pos, header, end: Math.min(declared, limit), truncated: declared > limit };
-}
-
-function children(b: Uint8Array, parent: Box, from = parent.start + parent.header): Box[] {
-  const out: Box[] = [];
-  let pos = from;
-  for (let i = 0; i < 100_000; i++) {
-    const c = boxAt(b, pos, parent.end);
-    if (!c) break;
-    out.push(c);
-    if (c.end <= pos) break;
-    pos = c.end;
+function hasTfhdInTrak(b: Uint8Array, trak: Box): boolean {
+  for (const kid of children(b, trak)) {
+    if (kid.type === 'tfhd') return true;
+    if (kid.type === 'traf' && children(b, kid).some((c) => c.type === 'tfhd')) return true;
   }
-  return out;
+  return false;
 }
-const child = (b: Uint8Array, p: Box, type: string, from?: number): Box | undefined => children(b, p, from).find((c) => c.type === type);
 
 function probeMp4(bytes: Uint8Array): Result<AudioReport, ProbeError> {
   const top = children(bytes, { type: '', start: 0, header: 0, end: bytes.length, truncated: false });
@@ -334,19 +321,24 @@ function probeMp4(bytes: Uint8Array): Result<AudioReport, ProbeError> {
   if (moov.truncated) return fail('corrupt', 'MP4 moov box is truncated.');
 
   const moovChildren = children(bytes, moov);
-  const fragmented = top.some((x) => x.type === 'moof') || moovChildren.some((x) => x.type === 'mvex');
+  const fragmented =
+    top.some((x) => x.type === 'moof') ||
+    moovChildren.some((x) => x.type === 'mvex') ||
+    moovChildren.some((x) => x.type === 'trak' && hasTfhdInTrak(bytes, x));
 
   for (const trak of moovChildren.filter((x) => x.type === 'trak')) {
     const mdia = child(bytes, trak, 'mdia');
     const hdlr = mdia && child(bytes, mdia, 'hdlr');
-    if (!mdia || !hdlr || ascii(bytes, hdlr.start + hdlr.header + 8, 4) !== 'soun') continue;
+    if (!mdia || !hdlr || hdlr.start + hdlr.header + 12 > hdlr.end || ascii(bytes, hdlr.start + hdlr.header + 8, 4) !== 'soun') continue;
     const mdhd = child(bytes, mdia, 'mdhd');
     const stbl = (() => { const minf = child(bytes, mdia, 'minf'); return minf && child(bytes, minf, 'stbl'); })();
     const stsd = stbl && child(bytes, stbl, 'stsd');
     if (!mdhd || !stsd) return fail('corrupt', 'MP4 audio track is incomplete.');
 
-    const v1 = u8(bytes, mdhd.start + mdhd.header) === 1;
     const md = mdhd.start + mdhd.header;
+    if (md + 1 > mdhd.end) return fail('corrupt', 'MP4 mdhd box is truncated.');
+    const v1 = u8(bytes, md) === 1;
+    if (md + (v1 ? 32 : 20) > mdhd.end) return fail('corrupt', 'MP4 mdhd box is truncated.');
     const timescale = u32be(bytes, md + (v1 ? 20 : 12));
     const dur = v1 ? u64be(bytes, md + 24) : u32be(bytes, md + 16);
     const durationSec = timescale > 0 ? dur / timescale : null;
@@ -354,6 +346,7 @@ function probeMp4(bytes: Uint8Array): Result<AudioReport, ProbeError> {
     const entry = boxAt(bytes, stsd.start + stsd.header + 8, stsd.end);
     if (!entry) return fail('corrupt', 'MP4 sample description is missing.');
     const e = entry.start + 8;
+    if (entry.header !== 8 || e + 28 > entry.end) return fail('corrupt', 'MP4 sample description is truncated.');
     const ver = u16be(bytes, e + 8);
     const channels = u16be(bytes, e + 16);
     const sampleBits = u16be(bytes, e + 18);
@@ -376,7 +369,7 @@ function probeMp4(bytes: Uint8Array): Result<AudioReport, ProbeError> {
     const notes: string[] = [];
     if (entry.type === 'mp4a') {
       const esds = child(bytes, kids, 'esds', kidsAt);
-      const d = esds ? parseEsds(bytes, esds.start + esds.header + 4, esds.end) : null;
+      const d = esds && esds.start + esds.header + 4 <= esds.end ? parseEsds(bytes, esds.start + esds.header + 4, esds.end) : null;
       if (d?.objectType === 0x40) codec = d.aot === 2 ? 'AAC-LC' : d.aot === 5 ? 'HE-AAC' : d.aot === 29 ? 'HE-AACv2' : 'AAC';
       else if (d && (d.objectType === 0x6b || d.objectType === 0x69)) codec = 'MP3';
       else codec = 'MP4 audio (mp4a)';
@@ -440,23 +433,31 @@ function parseEsds(b: Uint8Array, start: number, end: number): { objectType: num
       const tag = u8(b, p++);
       let len = 0;
       for (let i = 0; i < 4; i++) {
+        if (p >= to) return;
         const c = u8(b, p++);
         len = (len << 7) | (c & 0x7f);
         if (!(c & 0x80)) break;
       }
       const bodyEnd = Math.min(p + len, to);
       if (tag === 0x03) {
+        if (p + 3 > bodyEnd) return;
         const flags = u8(b, p + 2);
         let q = p + 3;
         if (flags & 0x80) q += 2;
-        if (flags & 0x40) q += 1 + u8(b, q);
+        if (flags & 0x40) {
+          if (q + 1 > bodyEnd) return;
+          q += 1 + u8(b, q);
+        }
         if (flags & 0x20) q += 2;
+        if (q > bodyEnd) return;
         walk(q, bodyEnd, depth + 1);
       } else if (tag === 0x04) {
+        if (p + 13 > bodyEnd) return;
         objectType = u8(b, p);
         avgBitrate = u32be(b, p + 9);
         walk(p + 13, bodyEnd, depth + 1);
       } else if (tag === 0x05) {
+        if (p + 1 > bodyEnd) return;
         aot = u8(b, p) >> 3;
       }
       p = bodyEnd;

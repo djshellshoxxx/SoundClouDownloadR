@@ -28,10 +28,8 @@ export async function readResponseBytesBounded(
   }
 
   if (res.body === null || res.body === undefined) {
-    const buf = await res.arrayBuffer();
-    if (signal?.aborted) {
-      throw makeAbortError(signal);
-    }
+    // Non-streaming responses cannot be bounded pre-allocation.
+    const buf = await raceArrayBufferWithAbort(res, signal);
     const bytes = new Uint8Array(buf);
     if (bytes.byteLength > maxBytes) {
       throw new RangeError('Response exceeds byte limit.');
@@ -106,7 +104,29 @@ async function cancelReaderQuietly(reader: ReadableStreamDefaultReader<Uint8Arra
   }
 }
 
-async function cancelBodyQuietly(body: ReadableStream<Uint8Array> | null | undefined): Promise<void> {
+function raceArrayBufferWithAbort(res: Response, signal?: AbortSignal): Promise<ArrayBuffer> {
+  if (!signal) return res.arrayBuffer();
+  if (signal.aborted) return Promise.reject(makeAbortError(signal));
+
+  return new Promise<ArrayBuffer>((resolve, reject) => {
+    const onAbort = () => {
+      reject(makeAbortError(signal));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    res.arrayBuffer().then(
+      (buf) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(buf);
+      },
+      (err: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
+export async function cancelBodyQuietly(body: ReadableStream<Uint8Array> | null | undefined): Promise<void> {
   if (!body) return;
   try {
     await body.cancel();

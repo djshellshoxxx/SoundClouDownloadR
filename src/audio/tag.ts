@@ -1,8 +1,10 @@
+import { publicUrl } from '../export/json';
 import { fail, ok, type Result } from '../model/result';
 import { ascii, concat, id3v2Length, rangesEqual, syncsafe, u32be, u32le, u8 } from './bytes';
 import { inspectImage, type ImageInfo } from './image';
+import { be32, le32 } from './mp4-box';
+import { ITUNES_MEAN, MP4_ATOM_MAP, MP4_FREEFORM_MAP, readMp4Tags, writeMp4Tags, type Mp4Tags } from './mp4-tag';
 import { flacBlocks, inspectAudio, type AudioReport } from './probe';
-import { readMp4Tags, writeMp4Tags, type Mp4Tags } from './mp4-tag';
 
 export { readMp4Tags, type Mp4Tags };
 
@@ -35,28 +37,47 @@ export interface TagReport {
 }
 
 const enc = new TextEncoder();
+const utf8 = new TextDecoder('utf-8');
 const MAX_TEXT = 2000;
 const MAX_DESC = 20000;
+const CTRL_KEEP_NL = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+const CTRL_ALL = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+
+const ALLOWED_META_KEYS: readonly (keyof TagMeta)[] = [
+  'title',
+  'artist',
+  'albumArtist',
+  'album',
+  'genre',
+  'date',
+  'description',
+  'artistUrl',
+  'trackUrl',
+  'copyright',
+  'soundcloudTrackId',
+];
 
 type Clean = Partial<Record<keyof TagMeta, string>>;
 
 function cleanMeta(m: TagMeta, warnings: string[]): Clean {
   const out: Record<string, string> = Object.create(null);
-  for (const [k, v] of Object.entries(m) as [keyof TagMeta, string | undefined][]) {
+  for (const k of ALLOWED_META_KEYS) {
+    const v = m[k];
     if (typeof v !== 'string') continue;
     const keepNl = k === 'description';
-    // eslint-disable-next-line no-control-regex
-    let t = v.replace(/\r\n?/g, '\n').replace(keepNl ? /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g : /[\u0000-\u001f\u007f-\u009f]/g, ' ').trim();
+    let t = v.replace(/\r\n?/g, '\n').replace(keepNl ? CTRL_KEEP_NL : CTRL_ALL, ' ').trim();
     if (t.length > (keepNl ? MAX_DESC : MAX_TEXT)) t = t.slice(0, keepNl ? MAX_DESC : MAX_TEXT);
     if (typeof t.toWellFormed === 'function') t = t.toWellFormed();
     if (t === '') continue;
     if (k === 'artistUrl' || k === 'trackUrl') {
       try {
         const u = new URL(t);
-        if (u.protocol !== 'https:') throw new Error('scheme');
-        t = u.href;
+        if (u.protocol !== 'https:' || u.username !== '' || u.password !== '') throw new Error('url');
+        const cleaned = publicUrl(u.href);
+        if (!cleaned) throw new Error('url');
+        t = cleaned;
       } catch {
-        warnings.push(`Skipped ${k}: not a valid https URL.`);
+        warnings.push(`Skipped ${k}: not a valid public https URL.`);
         continue;
       }
     }
@@ -93,7 +114,7 @@ export function writeTags(bytes: Uint8Array, meta: TagMeta, artwork?: Artwork): 
         : src.container === 'flac'
           ? writeFlac(bytes, clean, artArg, warnings)
           : writeMp4Tags(bytes, clean, artArg, warnings);
-    const bad = verify(bytes, src, built, clean, !!artwork);
+    const bad = verify(bytes, src, built, clean, image);
     if (bad) return fail('validation-failed', `Output failed verification: ${bad}. Nothing was saved.`);
     return ok({
       bytes: built,
@@ -105,7 +126,7 @@ export function writeTags(bytes: Uint8Array, meta: TagMeta, artwork?: Artwork): 
   }
 }
 
-function verify(orig: Uint8Array, a: AudioReport, out: Uint8Array, clean: Clean, hasArt: boolean): string | null {
+function verify(orig: Uint8Array, a: AudioReport, out: Uint8Array, clean: Clean, image: ImageInfo | null): string | null {
   const r = inspectAudio(out);
   if (!r.ok) return 'output cannot be read back';
   const b = r.value;
@@ -129,34 +150,21 @@ function verify(orig: Uint8Array, a: AudioReport, out: Uint8Array, clean: Clean,
     if (clean.artistUrl !== undefined && t.urls['WOAR'] !== clean.artistUrl) return 'artistUrl did not round-trip';
     if (clean.trackUrl !== undefined && t.urls['WOAS'] !== clean.trackUrl) return 'trackUrl did not round-trip';
     if (clean.soundcloudTrackId !== undefined && t.txxx['SOUNDCLOUD_TRACK_ID'] !== clean.soundcloudTrackId) return 'track id did not round-trip';
-    if (hasArt && !t.pictures.some((p) => p.type === 3)) return 'cover art missing';
+    if (image && !t.pictures.some((p) => p.type === 3 && p.mime === image.mime)) return 'cover art missing';
   } else if (a.container === 'flac') {
     const t = readFlacTags(out);
     if (!t) return 'Vorbis comments missing';
     for (const [k, key] of Object.entries(VORBIS_KEYS) as [keyof Clean, string][]) if (clean[k] !== undefined && t.comments[key] !== clean[k]) return `${k} did not round-trip`;
-    if (hasArt && !t.pictures.some((p) => p.type === 3)) return 'cover art missing';
+    if (image && !t.pictures.some((p) => p.type === 3 && p.mime === image.mime && p.width === image.width && p.height === image.height)) return 'cover art missing';
   } else {
     const t = readMp4Tags(out);
     if (!t) return 'MP4 metadata missing';
-    const atomChecks: [keyof Clean, string][] = [
-      ['title', '\xa9nam'],
-      ['artist', '\xa9ART'],
-      ['albumArtist', 'aART'],
-      ['album', '\xa9alb'],
-      ['genre', '\xa9gen'],
-      ['date', '\xa9day'],
-      ['description', '\xa9cmt'],
-      ['copyright', 'cprt'],
-    ];
-    for (const [k, atom] of atomChecks) if (clean[k] !== undefined && t.atoms[atom] !== clean[k]) return `${k} did not round-trip`;
-    const freeformChecks: [keyof Clean, string][] = [
-      ['description', 'com.apple.iTunes:DESCRIPTION'],
-      ['soundcloudTrackId', 'com.apple.iTunes:SOUNDCLOUD_TRACK_ID'],
-      ['artistUrl', 'com.apple.iTunes:SOUNDCLOUD_ARTIST_URL'],
-      ['trackUrl', 'com.apple.iTunes:SOUNDCLOUD_TRACK_URL'],
-    ];
-    for (const [k, key] of freeformChecks) if (clean[k] !== undefined && t.freeform[key] !== clean[k]) return `${k} did not round-trip`;
-    if (hasArt && t.pictures.length < 1) return 'cover art missing';
+    for (const [k, atom] of MP4_ATOM_MAP) if (clean[k] !== undefined && t.atoms[atom] !== clean[k]) return `${k} did not round-trip`;
+    for (const [k, name] of MP4_FREEFORM_MAP) {
+      const key = `${ITUNES_MEAN}:${name}`;
+      if (clean[k] !== undefined && t.freeform[key] !== clean[k]) return `${k} did not round-trip`;
+    }
+    if (image && !t.pictures.some((p) => p.mime === image.mime)) return 'cover art missing';
   }
   return null;
 }
@@ -176,6 +184,10 @@ const textFrame = (id: string, text: string) => id3Frame(id, concat([Uint8Array.
 interface Id3Frame { id: string; raw: Uint8Array; body: Uint8Array; flag1: number; flag2: number; opaqueFlags: boolean }
 interface Id3Parsed { version: number; total: number; frames: Id3Frame[]; unparsed: boolean }
 
+function isSyncsafe4(b: Uint8Array, i: number): boolean {
+  return ((u8(b, i) | u8(b, i + 1) | u8(b, i + 2) | u8(b, i + 3)) & 0x80) === 0;
+}
+
 function parseId3(b: Uint8Array): Id3Parsed | null {
   const total = id3v2Length(b);
   if (total === 0) return null;
@@ -187,25 +199,40 @@ function parseId3(b: Uint8Array): Id3Parsed | null {
     return out;
   }
   let pos = 10;
-  if (flags & 0x40) pos += version === 4 ? syncsafe(b, 10) : u32be(b, 10) + 4;
   const end = total - (flags & 0x10 ? 10 : 0);
+  if (flags & 0x40) {
+    if (10 + 4 > end) {
+      out.unparsed = true;
+      return out;
+    }
+    if (version === 4) {
+      if (!isSyncsafe4(b, 10)) {
+        out.unparsed = true;
+        return out;
+      }
+      pos += syncsafe(b, 10);
+    } else {
+      pos += u32be(b, 10) + 4;
+    }
+  }
   for (let guard = 0; guard < 100_000 && pos + 10 <= end; guard++) {
     const id = ascii(b, pos, 4);
     if (!/^[A-Z0-9]{4}$/.test(id)) break;
+    if (version === 4 && !isSyncsafe4(b, pos + 4)) break;
     const size = version === 4 ? syncsafe(b, pos + 4) : u32be(b, pos + 4);
     const fend = pos + 10 + size;
     if (fend > end) break;
     const flag1 = u8(b, pos + 8);
     const flag2 = u8(b, pos + 9);
     const opaqueFlags = (version === 4 && (flag2 & 0x4e) !== 0) || (version === 3 && (flag2 & 0xe0) !== 0);
-    out.frames.push({ id, raw: b.slice(pos, fend), body: b.slice(pos + 10, fend), flag1, flag2, opaqueFlags });
+    out.frames.push({ id, raw: b.subarray(pos, fend), body: b.subarray(pos + 10, fend), flag1, flag2, opaqueFlags });
     pos = fend;
   }
   return out;
 }
 
 function decodeText(encoding: number, data: Uint8Array): string {
-  let label = 'utf-8';
+  let label: string | null = null;
   let d = data;
   if (encoding === 0) label = 'windows-1252';
   else if (encoding === 1 || encoding === 2) {
@@ -213,7 +240,8 @@ function decodeText(encoding: number, data: Uint8Array): string {
     if (d.length >= 2 && d[0] === 0xff && d[1] === 0xfe) { label = 'utf-16le'; d = d.subarray(2); }
     else if (d.length >= 2 && d[0] === 0xfe && d[1] === 0xff) { label = 'utf-16be'; d = d.subarray(2); }
   }
-  return new TextDecoder(label).decode(d).replace(/\0+$/, '').split('\0').join('/');
+  const text = label ? new TextDecoder(label).decode(d) : utf8.decode(d);
+  return text.replace(/\0+$/, '').split('\0').join('/');
 }
 /** Split off a terminated string; returns [stringBytes, nextOffset]. */
 function terminated(d: Uint8Array, from: number, encoding: number): [Uint8Array, number] {
@@ -266,6 +294,10 @@ export function readId3v2(bytes: Uint8Array): Id3Tags | null {
         const type = body[n] ?? 0;
         const [, n2] = terminated(body, n + 1, e);
         t.pictures.push({ mime: ascii(m, 0, m.length), type, length: body.length - n2 });
+      } else if (f.id === 'WXXX') {
+        if (body.length < 1) continue;
+        const [, n] = terminated(body, 1, e);
+        t.urls[f.id] = n <= body.length ? ascii(body, n, body.length - n).replace(/\0+$/, '') : '';
       } else if (f.id.startsWith('T')) t.text[f.id] = decodeText(e, body.subarray(1));
       else if (f.id.startsWith('W')) t.urls[f.id] = ascii(body, 0, body.length).replace(/\0+$/, '');
     }
@@ -350,12 +382,11 @@ const VORBIS_KEYS = {
 const VENDOR = 'SoundClouDownloadR';
 
 function parseVorbis(b: Uint8Array, start: number, end: number): { vendor: string; entries: string[] } {
-  const dec = new TextDecoder('utf-8');
   if (start + 4 > end) throw new RangeError('bad vorbis block');
   const vl = u32le(b, start);
   let p = start + 4;
   if (vl > end - p) throw new RangeError('bad vorbis block');
-  const vendor = dec.decode(b.subarray(p, p + vl));
+  const vendor = utf8.decode(b.subarray(p, p + vl));
   p += vl;
   if (p + 4 > end) throw new RangeError('bad vorbis count');
   const n = u32le(b, p);
@@ -366,7 +397,7 @@ function parseVorbis(b: Uint8Array, start: number, end: number): { vendor: strin
     const l = u32le(b, p);
     p += 4;
     if (l > end - p) throw new RangeError('bad vorbis entry');
-    entries.push(dec.decode(b.subarray(p, p + l)));
+    entries.push(utf8.decode(b.subarray(p, p + l)));
     p += l;
   }
   return { vendor, entries };
@@ -423,9 +454,6 @@ export function readFlacTags(bytes: Uint8Array): FlacTags | null {
   }
 }
 
-const be32 = (n: number): number[] => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
-const le32 = (n: number): number[] => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
-
 function writeFlac(bytes: Uint8Array, clean: Clean, art: { bytes: Uint8Array; info: ImageInfo } | null, warnings: string[]): Uint8Array {
   const flacStart = id3v2Length(bytes);
   if (flacStart > 0) warnings.push('A leading ID3v2 tag before the FLAC stream was removed.');
@@ -447,13 +475,13 @@ function writeFlac(bytes: Uint8Array, clean: Clean, art: { bytes: Uint8Array; in
         entries.push(e);
       }
     } else if (blk.type === 6) {
-      if (art && u32be(bytes, blk.dataStart) === 3) continue;
+      if (art && blk.length >= 4 && u32be(bytes, blk.dataStart) === 3) continue;
       kept.push({ type: 6, data });
     } else kept.push({ type: blk.type, data });
   }
   const encEntries = entries.map((e) => enc.encode(e));
   const vendor = enc.encode(VENDOR);
-  const vorbis = concat([Uint8Array.from([...le32(vendor.length)]), vendor, Uint8Array.from(le32(encEntries.length)), ...encEntries.flatMap((e) => [Uint8Array.from(le32(e.length)), e])]);
+  const vorbis = concat([le32(vendor.length), vendor, le32(encEntries.length), ...encEntries.flatMap((e) => [le32(e.length), e])]);
 
   const out: { type: number; data: Uint8Array }[] = [];
   const si = kept.find((k) => k.type === 0);
@@ -466,7 +494,7 @@ function writeFlac(bytes: Uint8Array, clean: Clean, art: { bytes: Uint8Array; in
     const mime = latin(art.info.mime);
     out.push({
       type: 6,
-      data: concat([Uint8Array.from([...be32(3), ...be32(mime.length)]), mime, Uint8Array.from([...be32(0), ...be32(art.info.width), ...be32(art.info.height), ...be32(art.info.depth), ...be32(0), ...be32(art.bytes.length)]), art.bytes]),
+      data: concat([be32(3), be32(mime.length), mime, be32(0), be32(art.info.width), be32(art.info.height), be32(art.info.depth), be32(0), be32(art.bytes.length), art.bytes]),
     });
   }
   const parts: Uint8Array[] = [latin('fLaC')];

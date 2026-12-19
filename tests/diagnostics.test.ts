@@ -68,7 +68,7 @@ function makeWav(opts: {
       ...u16(opts.bitsPerSample), // validBitsPerSample
       ...u32(3), // channelMask
       ...u16(opts.formatTag),
-      ...new Array(14).fill(0),
+      0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71,
     ];
   } else {
     fmtBody = [

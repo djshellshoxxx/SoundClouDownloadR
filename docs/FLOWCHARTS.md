@@ -37,10 +37,10 @@ flowchart TD
 
 ```mermaid
 flowchart TD
- A[Input] --> B[Trim and remove view-source prefix]
+ A[Input] --> B[Trim, strip view-source prefix, add https:// for bare hosts]
  B --> C{Parse with URL?}
  C -->|No| X[Reject]
- C -->|Yes| D{HTTPS + exact supported host?}
+ C -->|Yes| D{HTTPS or HTTP upgraded + exact supported host?}
  D -->|No| X
  D -->|Yes| E{Recognized track path?}
  E -->|No| X
@@ -55,16 +55,20 @@ flowchart TD
 stateDiagram-v2
  [*] --> InspectMetadata
  InspectMetadata --> NotAdvertised: No download offer
- InspectMetadata --> LinkOffered: Official or artist link
- LinkOffered --> OfficialSite: Login/purchase/provider flow
- LinkOffered --> BrowserAccessible: Authorized and CORS allowed
- LinkOffered --> Blocked: Invalid/unsafe/unreachable link
- OfficialSite --> LocalFileReady: User imports obtained audio
- BrowserAccessible --> LocalFileReady: User permits fetch
- LocalFileReady --> InspectAudio
- InspectAudio --> ReadyToSave
- InspectAudio --> Blocked: Unreadable/oversized/unsupported
- ReadyToSave --> Saved: User confirms
+ InspectMetadata --> LinkOffered: Artist-provided link
+ InspectMetadata --> OfficialSite: Official SoundCloud download
+ LinkOffered --> OfficialSite: open-official-site (external/official destination)
+ LinkOffered --> BrowserAccessible: cors-fetch-ok (authorized & CORS allowed)
+ OfficialSite --> BrowserAccessible: cors-fetch-ok
+ LinkOffered --> Blocked: cors-fetch-blocked
+ OfficialSite --> Blocked: cors-fetch-blocked
+ OfficialSite --> LocalFileReady: local-file-selected
+ BrowserAccessible --> LocalFileReady: local-file-selected
+ BrowserAccessible --> ReadyToSave: audio-inspected (ok)
+ BrowserAccessible --> Blocked: audio-inspected (failed)
+ LocalFileReady --> ReadyToSave: audio-inspected (ok)
+ LocalFileReady --> Blocked: audio-inspected (failed)
+ ReadyToSave --> Saved: file-saved
  Saved --> [*]
  NotAdvertised --> [*]
  Blocked --> [*]
@@ -81,7 +85,7 @@ flowchart TD
  C -->|Yes| D[Probe]
  D --> E{Tags writable without re-encoding?}
  E -->|Yes| F[Write metadata / artwork]
- E -->|No| G[Offer JSON sidecar or explicit conversion opt-in]
+ E -->|No| G[Offer JSON sidecar only in v0.1]
  F --> H[Round-trip validation]
  G --> H
  H --> I{Validation passed?}

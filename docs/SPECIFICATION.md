@@ -1,6 +1,6 @@
 # Product and technical specification
 
-**Status:** Proposed requirements (v0.1); no features verified implemented.
+**Status:** Implemented (v0.1). Core functionality, reference probe/tag verification (`ffmpeg`/`ffprobe`/`mediainfo`), Chromium desktop/mobile smoke checks, Node.js CLI, and GitHub Pages deployment are verified. Non-Chromium browsers (Safari, Firefox, Edge), physical mobile hardware, live external CORS host checks, a manual screen-reader audit, and an independent external security audit remain unverified (see [Testing](TESTING.md)).
 
 ## 1. Product definition
 
@@ -49,15 +49,16 @@ Use WHATWG `URL` parser; require `https:` (optionally upgrade `http:` when host 
 
 Parse the documented shape available in a user-imported snapshot (`window.__sc_hydration`) as **untrusted text** using a bounded parser, not `eval`, `Function`, runtime script insertion, or execution of external code. Never render raw HTML. Prefer inert DOMParser only where suitable plus carefully bounded extraction of JSON data. Require strict schema and size limits, include failure states for version changes, and drop sensitive viewer `meUser`, authentication/authorization, location, email, JWT and feature flags. Output only track/artist public fields the user requested.
 
-Proposed model:
+Implemented model (`src/model/track.ts`) and wrapped export JSON schema (`src/export/json.ts`):
 ```ts
 type ValueSource = 'soundcloud-public' | 'imported-source' | 'local-file' | 'user-supplied';
-type Field<T> = { value: T | null; source: ValueSource; status: 'verified'|'advertised'|'estimated'|'unknown' };
+type FieldStatus = 'verified' | 'advertised' | 'estimated' | 'unknown';
+type Field<T> = { value: T | null; source: ValueSource; status: FieldStatus };
 type Stream = {
   kind: 'stream'; protocol: string; mime: string | null;
   preset: string | null; codec: string | null; bitrateKbps: number | null;
-  quality: string | null; adaptive: boolean;
-  downloadable: false;
+  bitrateBasis: 'preset-name' | null; quality: string | null;
+  adaptive: boolean; snipped: boolean; downloadable: false;
 };
 type Download = {
   kind: 'authorized-download'; title: string; format?: string;
@@ -67,16 +68,34 @@ type Download = {
 type TrackRecord = {
   schemaVersion: 1;
   canonicalUrl: string;
-  trackId?: string; title: Field<string>; description: Field<string>;
+  trackId: string | null;
+  title: Field<string>; description: Field<string>;
   uploader: Field<string>; uploaderUrl: Field<string>;
-  originalArtist?: Field<string>; artworkUrl?: Field<string>;
-  durationMs?: Field<number>; genre?: Field<string>;
-  createdAt?: Field<string>; license?: Field<string>;
+  originalArtist: Field<string>; artworkUrl: Field<string>;
+  durationMs: Field<number>; genre: Field<string>;
+  createdAt: Field<string>; license: Field<string>;
+  downloadFlag: Field<boolean>;
   streams: Stream[]; downloads: Download[];
+};
+type ExportEnvelope = {
+  schemaVersion: 1;
+  generator: 'SoundClouDownloadR';
+  inspectedAt?: string;
+  inspection?: {
+    sha256?: string; container?: string; codec?: string;
+    lossless?: boolean; sampleRateHz?: number | null;
+    channels?: number | null; durationSec?: number | null;
+  };
+  track: Omit<TrackRecord, 'schemaVersion'>;
+  rights: {
+    state: 'not-advertised' | 'link-offered' | 'requires-official-site';
+    directDownloadAvailable: false;
+    note: string;
+  };
 };
 ```
 
-Do not store transient signed stream URLs or authorization tokens in exported JSON.
+Do not store transient signed stream URLs, `/s-TOKEN` private path segments, `secret_token` query parameters, URL fragments, or authorization tokens in exported JSON.
 
 ## 5. Audio claims
 
@@ -88,13 +107,15 @@ File-size estimate: `durationSeconds * bitrateKbps / 8 / 1000` MB (decimal); exc
 
 ## 6. Authorized download eligibility
 
-State machine:
+State machine (`src/rights/state-machine.ts`):
 - `not-advertised`: no authorized download found;
 - `link-offered`: official or explicitly artist-offered destination;
 - `requires-official-site`: access/payment/login must happen on provider site;
 - `browser-accessible`: source permits fetch from static app origin;
-- `blocked`: CORS/rights/network/format failure;
-- `local-file-ready`: user imported authorized media.
+- `blocked`: CORS/rights/network/format/inspection failure;
+- `local-file-ready`: user imported authorized media;
+- `ready-to-save`: audio inspection succeeded and the file is ready to save;
+- `saved`: output file saved.
 
 The app must never infer authorization from `streamable: true`, decode authorization tokens from pasted sources or manufacture downloadable endpoints. External artist links are unverified until checked; display destination and possible risk prominently. Do not follow shorteners automatically.
 
@@ -126,5 +147,14 @@ Targets (to validate on representative devices): interaction under 100 ms for sh
 - From that page the app reads public metadata and download offers the page itself advertises: `downloadable: true` links to the official SoundCloud download, and `purchase_url` is shown as an unverified artist-provided link.
 
 **What was not built, and why:** saving audio from the page's stream entries (`media.transcodings`) for a track the page marks `downloadable: false`. Those entries are playback renditions. Saving them would bypass the uploader's download setting, which section 6, the README non-goals and SECURITY.md rule out. The parser never reads stream endpoint URLs or `track_authorization`, and `tests/source.test.ts` asserts it. Moving this boundary would be a deliberate product and legal decision, not a code change to slip in.
+
+### 2026-12-19: v0.1 implementation additions
+
+Subsequent additions completing v0.1:
+
+- Lossless non-fragmented `MP4/M4A` tagging (`src/audio/mp4-tag.ts`: iTunes atoms, `----` provenance, `covr` artwork, `stco`/`co64` offset shifting) alongside `MP3` (ID3v2.4 + safe ID3v2.3 carry-over) and `FLAC` (Vorbis + `PICTURE`).
+- Waveform signal diagnostics (`src/audio/diagnostics.ts`: WAV PCM streaming in O(1) extra memory + opt-in Web Audio decode for non-WAV ≤ 50 MiB).
+- User-triggered, artist-authorized CORS fetch (`DL-02`, `src/adapters/media-fetch.ts`) restricted to non-SoundCloud, non-shortener HTTPS hosts with `redirect: 'error'`, bounded streaming reads, and SHA-256 verification.
+- Modular UI (`src/ui/*`), zero-DOM portable core barrel (`src/core/index.ts`), Node.js 22.15+ CLI (`src/cli/index.ts`), and the 8-gate `npm run qa` verification pipeline.
 
 See [Architecture](ARCHITECTURE.md), [Flows](FLOWCHARTS.md), [Security](SECURITY.md), [Testing](TESTING.md).

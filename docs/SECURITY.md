@@ -1,6 +1,6 @@
 # Security, privacy and compliance design
 
-**Status:** Threat-model proposal; not an audited implementation.
+**Status:** Implemented controls reviewed via internal security/binary audit and automated QA gates (`npm run qa`). No independent third-party security audit has been performed.
 
 ## Threats and required controls
 
@@ -27,12 +27,16 @@ Before release: define Content Security Policy, permissions policy, strict redir
 
 ## Implemented controls (v0.1)
 
-- All imported text is rendered with `textContent`; links are https-only, credential-free and open with `noopener noreferrer` and the destination host shown.
-- CSP is set by a `<meta>` tag in production builds: `default-src 'none'`, scripts, styles and workers from `'self'`, images and fetches only to `*.sndcdn.com`, no forms. `frame-ancestors` cannot be set by a meta tag, so clickjacking is not mitigated on GitHub Pages.
-- Referrer is suppressed. No cookies, storage, service worker or telemetry.
-- Artwork is never requested until the user asks; there is no proxy.
-- `npm run check:dist` fails the build on secrets, stream endpoints, inline code or a missing CSP. CI also runs `npm audit --audit-level=high`.
-- Still open: dependency SBOM and license review, cross-browser adversarial tests, independent privacy review.
+- All imported text is rendered with `textContent`; links are HTTPS-only, credential-free, open with `noopener noreferrer`, and display the destination host.
+- Production builds inject a `<meta>` Content Security Policy: `default-src 'none'`, `script-src 'self'`, `style-src 'self'`, `img-src 'self' https://*.sndcdn.com`, `connect-src https:` (required for user-triggered `DL-02` CORS fetch against artist-authorized HTTPS hosts; artwork fetch additionally validates `*.sndcdn.com` in code), `worker-src 'self'`, `base-uri 'none'`, `form-action 'none'`, `object-src 'none'`. Because `frame-ancestors` cannot be set via a meta tag, clickjacking protection is not enforced by HTTP headers on GitHub Pages.
+- Referrer is suppressed (`no-referrer`). No cookies, persistent storage, service worker, or telemetry.
+- Artwork is never requested until the user explicitly clicks to load it; there is no proxy.
+- Private share-token redaction strips `/s-TOKEN` path segments, percent-encoded `secret_token` query parameters, and fragments in `publicUrl`, `canonicalUrl` exports, and tag URL cleaning (`cleanMeta` also rejects embedded URL credentials).
+- Parsed ID3v2, Vorbis, and MP4 tag maps are created with `Object.create(null)` to prevent prototype pollution.
+- User-triggered authorized media fetch (`src/adapters/media-fetch.ts`) enforces `mode: 'cors'`, `credentials: 'omit'`, `referrerPolicy: 'no-referrer'`, `redirect: 'error'`, trailing-dot/subdomain shortener blocking, SoundCloud host blocking, bounded streaming reads (`readResponseBytesBounded`), timeout/abort handling, and SHA-256 verification.
+- The Node.js CLI (`src/cli/index.ts`) enforces `statSync` regular-file and size bounds before reading, refuses overwriting the input via resolved path / `realpathSync` / `(dev, ino)` hardlink checks, and opens output files with `O_NOFOLLOW`.
+- `npm run check:dist` fails the build on secrets, stream endpoints, inline code, or a missing/weakened CSP. `npm run qa` passes 8/8 gates including `npm audit --audit-level=high` (0 vulnerabilities), 0 runtime dependencies, and lockfile license/integrity SBOM verification (85 locked permissive dev packages).
+- Still open: `frame-ancestors` HTTP header limitation on GitHub Pages, `Permissions-Policy` header, GitHub Actions SHA pinning, full cross-browser adversarial test matrix, and independent third-party security/privacy audit.
 
 ## Legal and rights posture
 

@@ -1,6 +1,7 @@
-import { readResponseBytesBounded } from '../io/stream';
+import { sha256Hex } from '../io/hash';
+import { cancelBodyQuietly, readResponseBytesBounded } from '../io/stream';
 import { fail, ok, type Result } from '../model/result';
-import { isKnownShortenerHost } from '../url/normalize';
+import { isKnownShortenerHost, isSoundCloudHost } from '../url/normalize';
 
 export type MediaFetchError =
   | 'invalid-url'
@@ -66,11 +67,16 @@ export async function fetchAuthorizedMedia(
       'Short-link redirect domains are not followed automatically.',
     );
   }
-  if (host === 'soundcloud.com' || host.endsWith('.soundcloud.com')) {
+  if (isSoundCloudHost(host)) {
     return fail(
       'soundcloud-host-blocked',
       'SoundCloud hosts are not fetched directly from the browser. Open SoundCloud instead.',
     );
+  }
+
+  const maxBytes = opts.maxBytes ?? DEFAULT_MAX_MEDIA_BYTES;
+  if (!Number.isInteger(maxBytes) || maxBytes <= 0) {
+    return fail('validation-failed', 'maxBytes must be a positive finite integer.');
   }
 
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch;
@@ -78,7 +84,6 @@ export async function fetchAuthorizedMedia(
     return fail('cors-or-network', 'Fetch API is not available in this environment.');
   }
 
-  const maxBytes = opts.maxBytes ?? DEFAULT_MAX_MEDIA_BYTES;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_MEDIA_TIMEOUT_MS;
 
   if (opts.signal?.aborted) {
@@ -111,16 +116,48 @@ export async function fetchAuthorizedMedia(
     });
 
     if (res.type === 'opaqueredirect' || res.redirected) {
-      await res.body?.cancel().catch(() => {});
+      await cancelBodyQuietly(res.body);
       return fail('redirect-blocked', 'Cross-origin redirects are not followed automatically.');
     }
 
+    if (res.url) {
+      let finalParsed: URL;
+      try {
+        finalParsed = new URL(res.url);
+      } catch {
+        await cancelBodyQuietly(res.body);
+        return fail('redirect-blocked', 'Response returned an invalid final URL.');
+      }
+      if (
+        finalParsed.protocol !== 'https:' ||
+        finalParsed.username !== '' ||
+        finalParsed.password !== '' ||
+        finalParsed.port !== '' ||
+        isKnownShortenerHost(finalParsed.hostname) ||
+        isSoundCloudHost(finalParsed.hostname)
+      ) {
+        await cancelBodyQuietly(res.body);
+        return fail('redirect-blocked', 'Cross-origin redirects are not followed automatically.');
+      }
+    }
+
     if (!res.ok) {
-      await res.body?.cancel().catch(() => {});
+      await cancelBodyQuietly(res.body);
       return fail('http-error', `Server responded with HTTP ${res.status}.`);
     }
 
-    const bytes = await readResponseBytesBounded(res, maxBytes, ctl.signal);
+    let bytes: Uint8Array;
+    try {
+      bytes = await readResponseBytesBounded(res, maxBytes, ctl.signal);
+    } catch (err) {
+      if (ctl.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
+        return fail('aborted', timedOut ? 'Fetch timed out.' : 'Fetch was aborted.');
+      }
+      if (err instanceof RangeError) {
+        return fail('too-large', err.message || 'Response exceeds byte limit.');
+      }
+      throw err;
+    }
 
     if (opts.validateBytes) {
       const check = opts.validateBytes(bytes);
@@ -137,9 +174,6 @@ export async function fetchAuthorizedMedia(
     if (ctl.signal.aborted || (err instanceof Error && err.name === 'AbortError')) {
       return fail('aborted', timedOut ? 'Fetch timed out.' : 'Fetch was aborted.');
     }
-    if (err instanceof RangeError) {
-      return fail('too-large', err.message || 'Response exceeds byte limit.');
-    }
     if (err instanceof Error && /redirect/i.test(err.message)) {
       return fail('redirect-blocked', 'Redirects are not followed automatically.');
     }
@@ -155,20 +189,4 @@ export async function fetchAuthorizedMedia(
       opts.signal.removeEventListener('abort', onCallerAbort);
     }
   }
-}
-
-async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  const input: ArrayBuffer =
-    bytes.buffer instanceof ArrayBuffer &&
-    bytes.byteOffset === 0 &&
-    bytes.byteLength === bytes.buffer.byteLength
-      ? bytes.buffer
-      : bytes.slice().buffer;
-  const digest = await crypto.subtle.digest('SHA-256', input);
-  const view = new Uint8Array(digest);
-  let hex = '';
-  for (let i = 0; i < view.length; i++) {
-    hex += (view[i] ?? 0).toString(16).padStart(2, '0');
-  }
-  return hex;
 }

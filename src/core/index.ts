@@ -10,6 +10,7 @@ export * from '../rights/classify';
 export * from '../rights/state-machine';
 export * from '../quality/compare';
 export * from '../export/json';
+export * from '../adapters/oembed';
 export * from '../adapters/metadata';
 export * from '../adapters/media-fetch';
 export * from '../io/stream';

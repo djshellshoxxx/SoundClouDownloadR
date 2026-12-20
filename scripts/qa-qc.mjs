@@ -1,6 +1,6 @@
-// Comprehensive QA/QC release gate for SoundClouDownloadR.
-// Verifies type safety, zero-DOM portability, unit/integration/reference/fuzz/stress tests,
-// production build, dist security/CSP invariants, CLI execution, npm audit, and license SBOM.
+// Release checks for the active downloader candidate. The historical inspection,
+// tagging and CLI product and its tests are preserved under archive/legacy.
+// These checks cannot qualify real audio retrieval; see docs/OBJECTIVE-EVIDENCE.md.
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -68,15 +68,10 @@ function printScorecard() {
 }
 
 runStep('TypeScript full check', 'npm', ['run', 'typecheck']);
-runStep('Zero-DOM core & CLI check', 'npm', ['run', 'typecheck:core']);
+runStep('Zero-DOM core check', 'npm', ['run', 'typecheck:core']);
 runStep('Full Vitest suite', 'npm', ['test']);
 runStep('Production Vite build', 'npm', ['run', 'build']);
 runStep('Dist security & CSP gate', 'npm', ['run', 'check:dist']);
-runStep('Portable CLI smoke', 'node', [
-  'src/cli/index.ts',
-  'normalize',
-  'https://soundcloud.com/wolfie_og/track?si=abc&utm_source=x&secret_token=s-keep',
-]);
 runStep('npm audit (high+)', 'npm', ['audit', '--audit-level=high']);
 checkLicenseSbom();
 

@@ -1,21 +1,15 @@
-# Authoritative product scope
+# Product scope and acceptance
 
-SoundClouDownloadR is a single-purpose downloader. A user pastes a SoundCloud track URL, the application automatically identifies the corresponding audio, and a Download action saves the playable audio to the user's computer where retrieval is authorized and technically available.
+## Goal
 
-## Required behavior
-- Accept and validate a SoundCloud track URL.
-- Automatically identify the track and resolve an authorized audio source.
-- Save the actual playable audio file, preserving available quality without unnecessary transcoding.
-- Generate a safe artist/title filename when available.
-- Show progress, cancellation and meaningful errors.
-- Keep the interface minimal and mobile-friendly.
-- Prefer GitHub Pages; document browser/API limitations and seek owner approval for architecture changes.
+Accept one SoundCloud track URL, identify its track automatically, retrieve audio through an authorized route, and save a playable audio file. Use a safe artist/title filename when available, show progress and cancellation, and explain failures clearly.
 
-## Exclusions
-Manual HTML imports, metadata JSON exports, external file-host discovery, waveform diagnostics, advanced tagging, artwork embedding, standalone SDK/CLI expansion and unrelated audio inspection are outside active scope. Preserve historical implementations in Git history or an archive branch; retain shared dependencies necessary for the core workflow.
+The active product does not support pasted HTML, metadata exports, stream-quality comparison, local audio inspection or tagging, or a standalone CLI. Historical implementations are retained under `archive/legacy/`.
 
-## Engineering
-Prioritize the core download path. Use essential functional and security checks only during implementation; defer extended QA, fuzz and stress testing until release qualification. Preserve access controls, copyright permissions, credential confidentiality, origin security, input validation and bounded resource use. Never substitute metadata or external links for a successful audio download. Report blocked retrieval honestly.
+## Current status
+
+No approved automatic retrieval path has been established. Available research found that SoundCloud API terms prohibit offering download/offline listening and require API credentials to stay server-side. The static client cannot hold a server secret. No architecture change can be treated as approval to retrieve audio.
 
 ## Acceptance
-Demonstrate URL-to-playable-file against real authorized SoundCloud content from the deployed application. Mocked tests and green CI alone do not establish completion. The current implementation is not yet verified against this scope.
+
+Acceptance is **blocked**. It requires evidence from the deployed app that a real, authorized SoundCloud track URL resolves automatically and saves playable audio. A metadata record, playback stream, artist link, external file link, mock test or green build is not a successful download.

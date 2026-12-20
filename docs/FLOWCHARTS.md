@@ -1,3 +1,7 @@
-# FLOWCHARTS
+# Flow
 
-Previous document superseded by [the authoritative downloader scope](SPECIFICATION.md). Historical material remains in Git history. Rebuild this document only as needed for the core workflow.
+The required happy path is:
+
+`SoundCloud track URL → automatic track identification → authorized audio retrieval → playable file saved`
+
+The retrieval step has no approved, verified implementation, so this path is blocked. Returning metadata, a playback stream or a link does not complete it.

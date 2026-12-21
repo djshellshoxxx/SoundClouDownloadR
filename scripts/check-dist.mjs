@@ -31,8 +31,11 @@ if (!cspMatch) {
   problems.push('index.html: no CSP meta tag');
 } else {
   const csp = cspMatch[1];
-  for (const directive of ["default-src 'none'", "script-src 'self'", "object-src 'none'", "base-uri 'none'", "form-action 'none'"]) {
-    if (!csp.includes(directive)) problems.push(`index.html: CSP missing ${directive}`);
+  const directives = csp.split(';').map((part) => part.trim().replace(/\s+/g, ' ')).filter(Boolean);
+  for (const directive of ["default-src 'none'", "script-src 'self'", "object-src 'none'", "base-uri 'none'", "form-action 'none'", "connect-src 'none'", "worker-src 'none'", "img-src 'self'"]) {
+    const name = directive.split(' ', 1)[0];
+    const matches = directives.filter((part) => part.split(' ', 1)[0].toLowerCase() === name);
+    if (matches.length !== 1 || matches[0] !== directive) problems.push(`index.html: CSP must contain exactly ${directive}`);
   }
   if (csp.includes("'unsafe-inline'")) problems.push("index.html: CSP contains 'unsafe-inline'");
   if (csp.includes("'unsafe-eval'")) problems.push("index.html: CSP contains 'unsafe-eval'");

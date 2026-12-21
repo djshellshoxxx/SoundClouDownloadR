@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Privacy-first static web app: inspect SoundCloud track metadata, show artist-authorized download routes, inspect and tag local audio. No backend.",
+  "description": "Single-purpose SoundCloud track download candidate. Automatic audio retrieval is unavailable pending provider permission and an approved implementation path.",
   "license": "MIT",
   "scripts": {
     "dev": "vite",
@@ -11,7 +11,6 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "typecheck:core": "tsc -p tsconfig.core.json",
-    "cli": "node src/cli/index.ts",
     "test": "vitest run",
     "check:dist": "node scripts/check-dist.mjs",
     "qa": "node scripts/qa-qc.mjs"

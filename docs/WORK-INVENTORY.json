@@ -1,0 +1,375 @@
+{
+  "observedAt": "2026-12-19",
+  "main": "61ece91cec1928b64ef57eef3083c710f716bc51",
+  "branches": [
+    {
+      "name": "claude/ecstatic-mendel-cupdtx",
+      "sha": "e7d3b344b78f9bcd16f7ca3cf032c0ee9362b2ab"
+    },
+    {
+      "name": "main",
+      "sha": "61ece91cec1928b64ef57eef3083c710f716bc51"
+    },
+    {
+      "name": "scope/downloader-only",
+      "sha": "1f2e76447cddefd83dd1489866ebd2d911113be0"
+    }
+  ],
+  "prs": [
+    {
+      "number": 8,
+      "title": "feat: oEmbed details, authorized file-link downloads, tag+save flow",
+      "state": "open",
+      "draft": true,
+      "head": "e7d3b344b78f9bcd16f7ca3cf032c0ee9362b2ab",
+      "ref": "claude/ecstatic-mendel-cupdtx",
+      "base": "61ece91cec1928b64ef57eef3083c710f716bc51",
+      "merged": null,
+      "assignees": []
+    },
+    {
+      "number": 7,
+      "title": "feat: build app from spec (phases 1-7)",
+      "state": "closed",
+      "draft": true,
+      "head": "6d49828a8b8455bb7451a762f8745d44e3d918f7",
+      "ref": "claude/blissful-turing-vgaxk3",
+      "base": "843f0f300583d596fe2125c3d9f021545271f3af",
+      "merged": "2026-12-19T05:29:51Z",
+      "assignees": []
+    },
+    {
+      "number": 6,
+      "title": "build(deps-dev): bump vite from 6.4.6 to 7.3.8",
+      "state": "closed",
+      "draft": false,
+      "head": "d11e974ead442ae5645a8921019befa0398339dc",
+      "ref": "dependabot/npm_and_yarn/vite-7.3.8",
+      "base": "843f0f300583d596fe2125c3d9f021545271f3af",
+      "merged": null,
+      "assignees": []
+    },
+    {
+      "number": 5,
+      "title": "build(deps): bump esbuild, vite and vitest",
+      "state": "closed",
+      "draft": false,
+      "head": "184440d0503a6a3ad4076ae0ccda25715eb060ab",
+      "ref": "dependabot/npm_and_yarn/multi-7fea01d5dc",
+      "base": "af7eba255d34869dc6077bdd4e416116b8784191",
+      "merged": null,
+      "assignees": []
+    },
+    {
+      "number": 4,
+      "title": "build(deps): bump tinypool and vitest",
+      "state": "closed",
+      "draft": false,
+      "head": "d6f8843e08ce9b81cf0652631efa7e756073960c",
+      "ref": "dependabot/npm_and_yarn/multi-34d1d9f6c3",
+      "base": "843f0f300583d596fe2125c3d9f021545271f3af",
+      "merged": null,
+      "assignees": []
+    },
+    {
+      "number": 3,
+      "title": "build(deps): bump vite and vitest",
+      "state": "closed",
+      "draft": false,
+      "head": "12d6bd100e2e36150c29b66c9858c80d13214463",
+      "ref": "dependabot/npm_and_yarn/multi-0ce99529b1",
+      "base": "af7eba255d34869dc6077bdd4e416116b8784191",
+      "merged": null,
+      "assignees": []
+    },
+    {
+      "number": 2,
+      "title": "build(deps-dev): bump vitest from 2.1.9 to 4.1.11",
+      "state": "closed",
+      "draft": false,
+      "head": "11207681a21d9bb44484a95aaee8f3e7f389c6eb",
+      "ref": "dependabot/npm_and_yarn/vitest-4.1.11",
+      "base": "af7eba255d34869dc6077bdd4e416116b8784191",
+      "merged": null,
+      "assignees": []
+    },
+    {
+      "number": 1,
+      "title": "build(deps): bump @vitest/mocker and vitest",
+      "state": "closed",
+      "draft": false,
+      "head": "fbe4b96297bd5420853129f886b14f79cff117a7",
+      "ref": "dependabot/npm_and_yarn/multi-ca49f9bc68",
+      "base": "843f0f300583d596fe2125c3d9f021545271f3af",
+      "merged": null,
+      "assignees": []
+    }
+  ],
+  "checks": [
+    {
+      "sha": "e7d3b344b78f9bcd16f7ca3cf032c0ee9362b2ab",
+      "checks": [
+        {
+          "name": "test",
+          "status": "completed",
+          "conclusion": "success",
+          "url": "https://github.com/djshellshoxxx/SoundClouDownloadR/actions/runs/50487179069/job/155781649404"
+        }
+      ]
+    },
+    {
+      "sha": "61ece91cec1928b64ef57eef3083c710f716bc51",
+      "checks": [
+        {
+          "name": "deploy",
+          "status": "completed",
+          "conclusion": "success",
+          "url": "https://github.com/djshellshoxxx/SoundClouDownloadR/actions/runs/50450346834/job/155667444802"
+        },
+        {
+          "name": "build",
+          "status": "completed",
+          "conclusion": "success",
+          "url": "https://github.com/djshellshoxxx/SoundClouDownloadR/actions/runs/50450346834/job/155666827194"
+        },
+        {
+          "name": "test",
+          "status": "completed",
+          "conclusion": "success",
+          "url": "https://github.com/djshellshoxxx/SoundClouDownloadR/actions/runs/50450346802/job/155666826935"
+        }
+      ]
+    },
+    {
+      "sha": "1f2e76447cddefd83dd1489866ebd2d911113be0",
+      "checks": []
+    }
+  ],
+  "reviewThreadsPR8": [],
+  "reviewsPR8": [],
+  "assignments": [],
+  "rulesets": [],
+  "branchProtection": "403 Resource not accessible by integration",
+  "ownership": {
+    "scope": "archive/legacy/** and existing scope docs; legacy modules archived, shared URL/result/filename copies retained",
+    "retrieval": "src/adapters/trackRetrieval.ts, tests/retrieval.test.ts, docs/RETRIEVAL.md; legacy adapter archival",
+    "ui": "index.html, src/main.ts, src/styles.css, src/ui/download-panel.ts, src/audio/filename.ts, tests/ui-download.test.ts, tests/filename.test.ts",
+    "review": "docs/OBJECTIVE-EVIDENCE.md, docs/DIFFERENTIAL_REVIEW.md (read-only product)",
+    "coordinator": "package*.json, tsconfig*.json, vite.config.ts, scripts/**, .github/**, docs/WORK-INVENTORY.json and integration"
+  },
+  "closedPrValidation": [
+    {
+      "number": 7,
+      "head": "6d49828a8b8455bb7451a762f8745d44e3d918f7",
+      "checks": [
+        {
+          "name": "test",
+          "status": "completed",
+          "conclusion": "success",
+          "url": "https://github.com/djshellshoxxx/SoundClouDownloadR/actions/runs/50272904889/job/155059503955"
+        }
+      ],
+      "threads": {
+        "review_threads": []
+      },
+      "reviews": {
+        "reviews": []
+      }
+    },
+    {
+      "number": 6,
+      "head": "d11e974ead442ae5645a8921019befa0398339dc",
+      "checks": [
+        {
+          "name": "deploy",
+          "status": "completed",
+          "conclusion": "skipped",
+          "url": "https://github.com/djshellshoxxx/SoundClouDownloadR/actions/runs/50025691863/job/154210619586"
+        },
+        {
+          "name": "build",
+          "status": "completed",
+          "conclusion": "success",
+          "url": "https://github.com/djshellshoxxx/SoundClouDownloadR/actions/runs/50025691863/job/154210170690"
+        },
+        {
+          "name": "Graphify",
+          "status": "completed",
+          "conclusion": "neutral",
+          "url": "https://github.com/djshellshoxxx/SoundClouDownloadR/runs/154210144292"
+        }
+      ],
+      "threads": {
+        "review_threads": []
+      },
+      "reviews": {
+        "reviews": []
+      }
+    },
+    {
+      "number": 5,
+      "head": "184440d0503a6a3ad4076ae0ccda25715eb060ab",
+      "checks": [
+        {
+          "name": "deploy",
+          "status": "completed",
+          "conclusion": "skipped",
+          "url": "https://github.com/djshellshoxxx/SoundClouDownloadR/actions/runs/50020696737/job/154193441024"
+        },
+        {
+          "name": "build",
+          "status": "completed",
+          "conclusion": "success",
+          "url": "https://github.com/djshellshoxxx/SoundClouDownloadR/actions/runs/50020696737/job/154193120681"
+        },
+        {
+          "name": "Graphify",
+          "status": "completed",
+          "conclusion": "neutral",
+          "url": "https://github.com/djshellshoxxx/SoundClouDownloadR/runs/154193105744"
+        }
+      ],
+      "threads": {
+        "review_threads": []
+      },
+      "reviews": {
+        "reviews": []
+      }
+    },
+    {
+      "number": 4,
+      "head": "d6f8843e08ce9b81cf0652631efa7e756073960c",
+      "checks": [
+        {
+          "name": "deploy",
+          "status": "completed",
+          "conclusion": "skipped",
+          "url": "https://github.com/djshellshoxxx/SoundClouDownloadR/actions/runs/50025668513/job/154210554295"
+        },
+        {
+          "name": "build",
+          "status": "completed",
+          "conclusion": "success",
+          "url": "https://github.com/djshellshoxxx/SoundClouDownloadR/actions/runs/50025668513/job/154210088863"
+        },
+        {
+          "name": "Graphify",
+          "status": "completed",
+          "conclusion": "neutral",
+          "url": "https://github.com/djshellshoxxx/SoundClouDownloadR/runs/154210068428"
+        }
+      ],
+      "threads": {
+        "review_threads": []
+      },
+      "reviews": {
+        "reviews": []
+      }
+    },
+    {
+      "number": 3,
+      "head": "12d6bd100e2e36150c29b66c9858c80d13214463",
+      "checks": [
+        {
+          "name": "deploy",
+          "status": "completed",
+          "conclusion": "skipped",
+          "url": "https://github.com/djshellshoxxx/SoundClouDownloadR/actions/runs/50020377223/job/154192795981"
+        },
+        {
+          "name": "build",
+          "status": "completed",
+          "conclusion": "success",
+          "url": "https://github.com/djshellshoxxx/SoundClouDownloadR/actions/runs/50020377223/job/154192027210"
+        },
+        {
+          "name": "Graphify",
+          "status": "completed",
+          "conclusion": "neutral",
+          "url": "https://github.com/djshellshoxxx/SoundClouDownloadR/runs/154192013937"
+        }
+      ],
+      "threads": {
+        "review_threads": []
+      },
+      "reviews": {
+        "reviews": []
+      }
+    },
+    {
+      "number": 2,
+      "head": "11207681a21d9bb44484a95aaee8f3e7f389c6eb",
+      "checks": [
+        {
+          "name": "deploy",
+          "status": "completed",
+          "conclusion": "skipped",
+          "url": "https://github.com/djshellshoxxx/SoundClouDownloadR/actions/runs/50020349678/job/154192721298"
+        },
+        {
+          "name": "build",
+          "status": "completed",
+          "conclusion": "success",
+          "url": "https://github.com/djshellshoxxx/SoundClouDownloadR/actions/runs/50020349678/job/154191932104"
+        },
+        {
+          "name": "Graphify",
+          "status": "completed",
+          "conclusion": "neutral",
+          "url": "https://github.com/djshellshoxxx/SoundClouDownloadR/runs/154191915436"
+        }
+      ],
+      "threads": {
+        "review_threads": []
+      },
+      "reviews": {
+        "reviews": []
+      }
+    },
+    {
+      "number": 1,
+      "head": "fbe4b96297bd5420853129f886b14f79cff117a7",
+      "checks": [
+        {
+          "name": "deploy",
+          "status": "completed",
+          "conclusion": "skipped",
+          "url": "https://github.com/djshellshoxxx/SoundClouDownloadR/actions/runs/50025693589/job/154210736448"
+        },
+        {
+          "name": "build",
+          "status": "completed",
+          "conclusion": "success",
+          "url": "https://github.com/djshellshoxxx/SoundClouDownloadR/actions/runs/50025693589/job/154210179010"
+        },
+        {
+          "name": "Graphify",
+          "status": "completed",
+          "conclusion": "neutral",
+          "url": "https://github.com/djshellshoxxx/SoundClouDownloadR/runs/154210170220"
+        }
+      ],
+      "threads": {
+        "review_threads": []
+      },
+      "reviews": {
+        "reviews": []
+      }
+    }
+  ],
+  "workerTasks": {
+    "scope": "/root/scope",
+    "retrieval": "/root/retrieval",
+    "ui": "/root/ui",
+    "review": "/root/review"
+  },
+  "localWorkerCommits": {
+    "scope": "1139fae",
+    "retrieval": [
+      "eac8dc8",
+      "3ce8550"
+    ],
+    "ui": "cbe38ff",
+    "initialObjectiveEvidence": "3c81fef"
+  }
+}

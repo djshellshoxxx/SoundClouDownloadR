@@ -27,7 +27,11 @@
           <button id="cancel" type="button" hidden>Cancel</button>
         </div>
         <progress id="download-progress" hidden aria-label="Audio download progress"></progress>
-        <p id="download-status" class="status" role="status"></p>
+        <p id="download-status" class="status" role="status" aria-live="polite" aria-atomic="true"></p>
+        <p id="track-fallback" class="fallback" hidden>
+          <a id="open-soundcloud" class="external-action" target="_blank" rel="noopener noreferrer">Open track on SoundCloud</a>
+          <span class="fallback-note">(opens in a new tab)</span>
+        </p>
       </form>
     </main>
     <script type="module" src="/src/main.ts"></script>

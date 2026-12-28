@@ -30,6 +30,14 @@ export function safeHttpsHref(url: string | null | undefined): string | null {
   }
 }
 
+/** Canonical https://soundcloud.com URL only (no credentials, no custom port, no subdomains). */
+export function safeSoundCloudHref(url: string | null | undefined): string | null {
+  const href = safeHttpsHref(url);
+  if (!href) return null;
+  const u = new URL(href);
+  return u.hostname === 'soundcloud.com' && u.port === '' ? u.href : null;
+}
+
 /** External link: noopener, no referrer, host shown so the destination is visible. */
 export function externalLink(url: string, label: string): HTMLElement {
   const href = safeHttpsHref(url);

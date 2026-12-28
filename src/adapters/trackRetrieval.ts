@@ -1,14 +1,16 @@
-import { normalizeTrackUrl } from '../url/normalize';
+import { normalizeTrackUrl, type NormalizedTrackUrl } from '../url/normalize';
 
 type TrackRetrievalErrorCode = 'INVALID_TRACK_URL' | 'CAPABILITY_UNAVAILABLE';
 
 export class TrackRetrievalError extends Error {
   readonly code: TrackRetrievalErrorCode;
+  readonly track: NormalizedTrackUrl | undefined;
 
-  constructor(code: TrackRetrievalErrorCode, message: string) {
+  constructor(code: TrackRetrievalErrorCode, message: string, track?: NormalizedTrackUrl) {
     super(message);
     this.name = 'TrackRetrievalError';
     this.code = code;
+    this.track = track;
   }
 }
 
@@ -34,5 +36,6 @@ export async function retrieveAuthorizedTrack(
   throw new TrackRetrievalError(
     'CAPABILITY_UNAVAILABLE',
     'Automatic downloads are unavailable. Open the track on SoundCloud to check whether the uploader offers a download.',
+    track.value,
   );
 }

@@ -1,6 +1,6 @@
 import { retrieveAuthorizedTrack, TrackRetrievalError } from '../adapters/trackRetrieval';
 import { sanitizeDownloadFilename } from '../audio/filename';
-import { $, formatBytes, saveBlob } from './dom';
+import { $, formatBytes, safeSoundCloudHref, saveBlob } from './dom';
 import { setStatus } from './status';
 
 export function initDownloadPanel(): void {
@@ -10,7 +10,26 @@ export function initDownloadPanel(): void {
   const cancel = $<HTMLButtonElement>('cancel');
   const progress = $<HTMLProgressElement>('download-progress');
   const status = $('download-status');
+  const fallback = $('track-fallback');
+  const openLink = $<HTMLAnchorElement>('open-soundcloud');
   let active: AbortController | null = null;
+
+  function clearFallback(): void {
+    fallback.hidden = true;
+    openLink.removeAttribute('href');
+  }
+
+  function showFallback(trackUrl: string | undefined): void {
+    const href = safeSoundCloudHref(trackUrl);
+    if (!href) {
+      clearFallback();
+      return;
+    }
+    openLink.setAttribute('href', href);
+    openLink.setAttribute('target', '_blank');
+    openLink.setAttribute('rel', 'noopener noreferrer');
+    fallback.hidden = false;
+  }
 
   function settle(): void {
     const hadFocus = document.activeElement === cancel;
@@ -18,6 +37,7 @@ export function initDownloadPanel(): void {
     download.disabled = false;
     cancel.hidden = true;
     progress.hidden = true;
+    form.removeAttribute('aria-busy');
     if (hadFocus) download.focus();
   }
 
@@ -35,7 +55,9 @@ export function initDownloadPanel(): void {
     const request = new AbortController();
     const focusCancel = document.activeElement === download;
     active = request;
+    clearFallback();
     input.removeAttribute('aria-invalid');
+    form.setAttribute('aria-busy', 'true');
     download.disabled = true;
     cancel.hidden = false;
     if (focusCancel) cancel.focus();
@@ -78,6 +100,7 @@ export function initDownloadPanel(): void {
           input.focus();
         } else {
           setStatus(status, 'blocked', error.message);
+          showFallback(error.track?.url);
         }
       } else if (error instanceof DOMException && error.name === 'AbortError') {
         setStatus(status, 'ready', 'Download canceled.');
@@ -92,11 +115,21 @@ export function initDownloadPanel(): void {
   cancel.addEventListener('click', () => {
     if (!active) return;
     abort();
+    clearFallback();
+    setStatus(status, 'ready', 'Download canceled.');
+  });
+
+  form.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !active) return;
+    event.preventDefault();
+    abort();
+    clearFallback();
     setStatus(status, 'ready', 'Download canceled.');
   });
 
   input.addEventListener('input', () => {
     abort();
+    clearFallback();
     input.removeAttribute('aria-invalid');
     setStatus(status, 'ready', '');
   });
